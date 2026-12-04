@@ -196,6 +196,32 @@ fn fixture_passthrough_renders_exactly_with_state() {
 }
 
 #[test]
+fn probe_reports_a_nan_param_default_inside_its_range() {
+    let Some((helpers, fixture)) = fixture() else {
+        return;
+    };
+    let id = "org.brownnote.fault.nan-default";
+    let info = offline::probe(
+        &helpers,
+        Backend::Clap,
+        id,
+        &fixture,
+        RATE,
+        Layout::Stereo,
+        &limits(),
+        &Cancel::new(),
+    )
+    .unwrap();
+    let gain = &info.params[0];
+    assert_eq!((gain.min, gain.max, gain.default), (0.0, 2.0, 0.0));
+    render(
+        &helpers,
+        &request(sine(480), vec![stage(&helpers, id, &fixture)], 256),
+    )
+    .unwrap();
+}
+
+#[test]
 fn fixture_layout_and_load_failures_are_typed() {
     let Some((helpers, fixture)) = fixture() else {
         return;

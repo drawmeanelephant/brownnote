@@ -135,6 +135,19 @@ jobs:
           key: native-plugins-${{ runner.os }}-${{ hashFiles('native/Cargo.lock', 'native/plugin-host/Cargo.lock') }}
           restore-keys: native-plugins-${{ runner.os }}-
 
+      # Upstream replaces the rolling DAWPlugin asset about weekly, so the
+      # pinned URL 404s soon after a re-pin (#269). prepare.py reuses a dmg
+      # whose hash matches pin.json, so keep the verified bytes keyed on that
+      # hash; a moved release then only fails a run with no cached copy.
+      - name: Pinned Airwindows dmg key
+        id: airwindows
+        run: echo "sha=$(python3 -c 'import json; print(json.load(open("native/docs/spikes/clap/pin.json"))["effect"]["dmg_sha256"])')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        with:
+          path: native/docs/spikes/clap/.work/airwindows.dmg
+          key: airwindows-dmg-${{ steps.airwindows.outputs.sha }}
+
       - name: Required pinned CLAP instrument and effect research
         run: |
           python3 native/docs/spikes/clap/check.py \

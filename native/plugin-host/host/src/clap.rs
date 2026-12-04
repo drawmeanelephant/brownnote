@@ -470,6 +470,21 @@ pub struct ParamInfo {
     pub flags: u32,
 }
 
+impl ParamInfo {
+    /// The PROTOCOL.md guarantee: finite `min <= default <= max`, or no entry.
+    fn in_range(mut self) -> Option<Self> {
+        if !(self.min.is_finite() && self.max.is_finite() && self.min <= self.max) {
+            return None;
+        }
+        self.default = if self.default.is_finite() {
+            self.default.clamp(self.min, self.max)
+        } else {
+            self.min
+        };
+        Some(self)
+    }
+}
+
 pub struct Instance {
     plugin: *const clap_plugin,
     _host: Box<clap_host>,
@@ -556,6 +571,7 @@ impl Instance {
                     flags: info.flags,
                 })
             })
+            .filter_map(ParamInfo::in_range)
             .collect()
     }
 
