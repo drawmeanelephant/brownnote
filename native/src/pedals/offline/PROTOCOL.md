@@ -68,6 +68,10 @@ at most `max_block_frames`, selects **offline** processing, and activates.
   request and fails with `ArtifactChanged` on any difference.
 - `tail_frames` is `null` when the plugin declares nothing and
   `4294967295` for infinite. It is reported, never trusted.
+- Every `params` entry has finite `min <= default <= max`. A helper drops a
+  parameter whose range is not finite and ordered, and moves a default that
+  is outside the range or not finite into it (a non-finite default becomes
+  `min`), so a plugin's bad metadata never reaches the wire as `null`.
 - After `D` the helper deactivates, destroys the plugin and exits 0.
 - After `X` the helper exits non-zero.
 

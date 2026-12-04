@@ -4,7 +4,9 @@
 //!
 //! One bundle exposes several stereo pass-through effects and a small
 //! instrument family. Each faulty variant misbehaves in one documented way
-//! once it has processed `FAULT_BLOCK` blocks since activation. They exist to
+//! once it has processed `FAULT_BLOCK` blocks since activation, except
+//! `nan-default`, whose gain parameter always reports a NaN default (as
+//! Airwindows Consolidated 1.2026.337 sometimes does, #269). They exist to
 //! exercise host failure handling; nothing here is a model for a real plugin.
 //!
 //! The fixture instrument is exact by construction, so tests can predict
@@ -97,6 +99,7 @@ enum Fault {
     NonFinite,
     InitFails,
     ActivateFails,
+    NanDefault,
 }
 
 struct Desc(clap_plugin_descriptor);
@@ -134,7 +137,7 @@ const fn desc(id: &'static CStr, name: &'static CStr) -> Desc {
     })
 }
 
-static PLUGINS: [(Desc, Fault); 10] = [
+static PLUGINS: [(Desc, Fault); 11] = [
     (
         desc(
             c"org.brownnote.fault.passthrough",
@@ -176,6 +179,13 @@ static PLUGINS: [(Desc, Fault); 10] = [
             c"Fault fixture: activate fails",
         ),
         Fault::ActivateFails,
+    ),
+    (
+        desc(
+            c"org.brownnote.fault.nan-default",
+            c"Fault fixture: NaN parameter default",
+        ),
+        Fault::NanDefault,
     ),
     (
         instrument(
@@ -514,7 +524,7 @@ unsafe extern "C" fn params_count(_p: *const clap_plugin) -> u32 {
     1
 }
 unsafe extern "C" fn params_info(
-    _p: *const clap_plugin,
+    p: *const clap_plugin,
     index: u32,
     info: *mut clap_param_info,
 ) -> bool {
@@ -533,7 +543,11 @@ unsafe extern "C" fn params_info(
     info.module = [0; 1024];
     info.min_value = 0.0;
     info.max_value = 2.0;
-    info.default_value = 1.0;
+    info.default_value = if this(p).fault == Fault::NanDefault {
+        f64::NAN
+    } else {
+        1.0
+    };
     true
 }
 unsafe extern "C" fn params_value(p: *const clap_plugin, id: u32, value: *mut f64) -> bool {
@@ -588,14 +602,15 @@ static PARAMS: clap_plugin_params = clap_plugin_params {
 unsafe extern "C" fn get_extension(p: *const clap_plugin, id: *const c_char) -> *const c_void {
     // SAFETY: host passes a NUL-terminated id.
     let id = unsafe { CStr::from_ptr(id) };
-    let instrument = this(p).instrument;
+    let me = this(p);
+    let instrument = me.instrument;
     if id == CLAP_EXT_AUDIO_PORTS {
         &AUDIO_PORTS as *const _ as *const c_void
     } else if id == CLAP_EXT_STATE {
         &STATE as *const _ as *const c_void
     } else if instrument && id == CLAP_EXT_NOTE_PORTS {
         &NOTE_PORTS as *const _ as *const c_void
-    } else if instrument && id == CLAP_EXT_PARAMS {
+    } else if (instrument || me.fault == Fault::NanDefault) && id == CLAP_EXT_PARAMS {
         &PARAMS as *const _ as *const c_void
     } else {
         ptr::null()
