@@ -99,9 +99,11 @@ recording, a sample/pedal/plugin/instrument import or render is busy, a project
 operation is pending, a chain changed but its render did not, or the project
 exceeds `live_take_capacity`. A failed write reports the store's `Unchanged`,
 `Unknown`, or `PublishedNotDurable` distinction instead of success, leaves the
-previous complete copy generation and its record intact, and retries. Cancelling
-or closing the panel drops the pending autosave completion; the store
-transaction still completes fully or not at all, so no partial copy exists.
+previous complete copy generation and its record intact, and retries. If the
+copy itself commits but `autosave.json` cannot be replaced, the newer copy is
+not offered; the previous complete recorded copy remains the recovery choice.
+Cancelling or closing the panel drops the pending autosave completion; the
+store transaction still completes fully or not at all, so no partial copy exists.
 
 On the next open, the worker checks the machine copy and `Prepared::recovery`
 carries the store's own `recovery_options` for that root plus at most one

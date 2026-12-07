@@ -965,7 +965,7 @@ pub fn panel(s: &State) -> El {
         if older > 0 {
             body = body.child(
                 caption(format!(
-                    "{older} older retained copy generation(s) are evidenced but not offered."
+                    "{older} other retained copy generation(s) are evidenced but not offered."
                 ))
                 .wrap(),
             );

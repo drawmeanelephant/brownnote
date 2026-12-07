@@ -349,8 +349,26 @@ pub fn recovery_copy(
         }
     };
     let current = options.current.as_ref().ok().copied().flatten();
-    let copy = current.filter(|generation| generation.to_string() == record.copy_generation);
+    let recorded = options
+        .recoverable
+        .iter()
+        .copied()
+        .find(|generation| generation.to_string() == record.copy_generation);
+    let current = current.filter(|generation| generation.to_string() == record.copy_generation);
+    // A failed autosave record write leaves the newer copy unpublished in the
+    // record. The previous complete copy and its intact record are still a
+    // valid recovery choice, so offer that rather than stranding it.
+    let copy = current.or(recorded);
     let (offered, note) = match copy {
+        Some(_) if record.project != canonical.to_string_lossy() => (
+            None,
+            "The machine recovery directory holds a copy of another project; it was not offered."
+                .to_string(),
+        ),
+        Some(_) if record.saved_generation != opened.to_string() => (
+            None,
+            "The recovery copy is older than the saved version; it was not offered.".to_string(),
+        ),
         None => (
             None,
             match &options.current {
@@ -361,11 +379,6 @@ pub fn recovery_copy(
                       it was not offered."
                     .to_string(),
             },
-        ),
-        Some(_) if record.project != canonical.to_string_lossy() => (
-            None,
-            "The machine recovery directory holds a copy of another project; it was not offered."
-                .to_string(),
         ),
         Some(copy) if !options.recoverable.contains(&copy) => {
             let rejected = options
@@ -383,9 +396,11 @@ pub fn recovery_copy(
             None,
             "The recovery copy matches the saved version; it was not offered.".to_string(),
         ),
-        Some(_) if record.saved_generation != opened.to_string() => (
-            None,
-            "The recovery copy is older than the saved version; it was not offered.".to_string(),
+        Some(copy) if current.is_none() => (
+            Some(copy),
+            "The newest recovery copy has no matching record; the previous complete \
+             recorded copy is offered instead."
+                .to_string(),
         ),
         Some(copy) => (
             Some(copy),

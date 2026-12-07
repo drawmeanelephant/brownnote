@@ -1350,6 +1350,71 @@ fn failed_autosave_keeps_the_previous_recovery_copy_and_the_saved_project() {
 }
 
 #[test]
+fn failed_autosave_record_keeps_the_previous_copy_offerable() {
+    let fixture = Fixture::new();
+    let saved = fixture.seed();
+    let base = fixture.base.join("recovery");
+    fs::create_dir(&base).unwrap();
+    let mut edited = fixture.a.clone();
+    edited.pads[1].gain = 0.3;
+    let first = session::autosave_copy(
+        &base,
+        &fixture.root,
+        saved,
+        recovery_snapshot(edited.clone(), &fixture.sources_a),
+    )
+    .unwrap();
+    let copy_root = session::recovery_copy_root(&base, &fixture.root).unwrap();
+    let record_path = copy_root.join(session::AUTOSAVE_FILE);
+    let record = fs::read(&record_path).unwrap();
+
+    // The store transaction publishes a newer complete copy, then the machine
+    // record cannot replace its previous version. Only the record write fails.
+    fs::remove_file(&record_path).unwrap();
+    fs::create_dir(&record_path).unwrap();
+    let mut newer = edited.clone();
+    newer.pads[1].gain = 0.4;
+    let failure = session::autosave_copy(
+        &base,
+        &fixture.root,
+        saved,
+        recovery_snapshot(newer, &fixture.sources_a),
+    )
+    .unwrap_err();
+    assert!(matches!(failure, session::Error::AutosaveRecord(_)));
+    fs::remove_dir(&record_path).unwrap();
+    fs::write(&record_path, &record).unwrap();
+
+    // The newer copy is unrecorded, but the previous complete copy and its
+    // intact record must remain an explicit recovery choice.
+    let report = session::recovery_copy(&base, &fixture.root, saved)
+        .unwrap()
+        .unwrap();
+    assert_ne!(
+        report.options.current,
+        Ok(Some(first.generation)),
+        "the failed record write must leave a newer current copy"
+    );
+    assert_eq!(report.offered, Some(first.generation), "{}", report.note);
+    assert!(
+        report.note.contains("no matching record"),
+        "{}",
+        report.note
+    );
+
+    // The fallback is still refused once the saved project moves on.
+    let second = Store::new(fixture.root.clone())
+        .save(&fixture.b, &fixture.sources_b)
+        .unwrap()
+        .generation;
+    let report = session::recovery_copy(&base, &fixture.root, second)
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.offered, None);
+    assert!(report.note.contains("older"), "{}", report.note);
+}
+
+#[test]
 fn recovery_copy_is_offered_only_for_the_same_project_and_saved_generation() {
     let fixture = Fixture::new();
     let saved = fixture.seed();
