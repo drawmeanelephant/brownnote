@@ -1421,6 +1421,80 @@ fn project_controls_open_offers_a_newer_recovery_copy_without_applying_it() {
 }
 
 #[test]
+fn project_controls_relaunch_offers_the_previous_process_copy_without_applying_it() {
+    let root = Root::new();
+    let project = root.0.join("saved");
+    let recovery = root.0.join("recovery");
+    let mut s = state();
+    custom(&mut s, &root);
+    retained(&mut s, 8_000 * 2);
+    saved(&mut s, &project);
+    let saved_document = snapshot(&s).unwrap().document;
+    autosave_enabled(&mut s, &recovery);
+
+    // The user's unsaved work, then the app dies before an explicit save.
+    s.settings[3].gain = 0.42;
+    let unsaved = snapshot(&s).unwrap().document;
+    let copy_root = recovery_root(&s, &project);
+    assert_eq!(copy_played(&mut s, &project), Some(unsaved.clone()));
+    assert!(copy_root.join("project.json").is_file());
+    drop(s);
+
+    // A relaunch is a fresh State. It sees only the machine copy.
+    let mut relaunched = state();
+    relaunched.projects.recovery_base = Some(recovery);
+    set_path(&mut relaunched, &project);
+    open(&mut relaunched);
+    finish(&mut relaunched);
+    assert!(
+        relaunched.projects.error.is_none(),
+        "{:?}",
+        relaunched.projects.error
+    );
+    assert_eq!(
+        snapshot(&relaunched).unwrap().document,
+        saved_document,
+        "the recovery copy was applied instead of offered"
+    );
+    let copy = relaunched.projects.recovery_copy.clone().unwrap();
+    assert!(copy.offered.is_some(), "{}", copy.note);
+    assert!(relaunched.projects.recovery_note.contains("offered"));
+
+    // Selecting it plays the retained audio, then saves only to a new folder.
+    open_choice(
+        &mut relaunched,
+        copy.root.clone(),
+        OpenChoice::Committed(copy.offered.unwrap()),
+    );
+    finish(&mut relaunched);
+    assert!(
+        relaunched.projects.error.is_none(),
+        "{:?}",
+        relaunched.projects.error
+    );
+    assert_eq!(snapshot(&relaunched).unwrap().document, unsaved);
+    let samples = playing(&mut relaunched);
+    assert!(samples.iter().any(|sample| *sample != 0.0));
+    set_path(&mut relaunched, &project);
+    save(&mut relaunched);
+    finish(&mut relaunched);
+    assert_eq!(
+        relaunched.projects.error.as_deref(),
+        Some("Save recovered content to a new, nonexistent project directory.")
+    );
+    let rescued = root.0.join("rescued");
+    saved(&mut relaunched, &rescued);
+    assert_eq!(
+        Store::new(rescued)
+            .inspect_committed()
+            .unwrap()
+            .unwrap()
+            .document,
+        unsaved
+    );
+}
+
+#[test]
 fn project_controls_recovery_copy_with_missing_media_is_rejected_not_offered() {
     let root = Root::new();
     let project = root.0.join("saved");
