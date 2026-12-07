@@ -54,8 +54,7 @@ def main() -> int:
             continue
         path = f"{root}/{rel}"
         try:
-            with open(path, "r", errors="ignore") as handle:
-                text = handle.read()
+            text = open(path, "r", errors="ignore").read()
         except OSError:
             continue
         for label, pattern in PATTERNS.items():
