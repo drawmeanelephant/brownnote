@@ -1,4 +1,4 @@
-use midir::{MidiInput, MidiInputConnection, MidiInputPort, MidiOutput, os::unix::VirtualOutput};
+use midir::{MidiInput, MidiInputConnection, MidiInputPort, MidiOutput, ext::VirtualOutput};
 use serde_json::{Value, json};
 use std::{
     error::Error,
@@ -117,7 +117,7 @@ fn run() -> Result<Value> {
         return Err("probe timestamps were not increasing across reconnect".into());
     }
     Ok(json!({
-        "backend_candidate": "midir =0.11.1 (CoreMIDI, default features)",
+        "backend_candidate": "midir =0.11.2 (CoreMIDI, default features)",
         "platform": "aarch64-apple-darwin",
         "existing_input_count": initial.len(),
         "existing_iac_name_count": iac_count,

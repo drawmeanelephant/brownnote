@@ -1,10 +1,10 @@
 # MIDI input boundary, first slice (#105)
 
-`midir =0.11.1`, default features, is selected for the next macOS arm64
+`midir =0.11.2`, default features, is selected for the next macOS arm64
 input slice after the owned-port probe passed. The standalone manifest and
 lockfile pin this choice. `midir` is MIT licensed.
 
-The 8 November 2026 run used macOS 27.3 and rustc 1.99.1,
+The 8 December 2026 run used macOS 27.3 and rustc 1.99.1,
 `aarch64-apple-darwin`. [Saved evidence](probe-evidence.json) contains four
 real CoreMIDI callbacks, not mocks. The probe found **zero existing input
 ports**, including zero names containing `IAC`. It opened no existing ports
@@ -143,7 +143,7 @@ The first-PR request to the integrator is:
 No root manifest dependency, State field, poll call, UI slot, engine change,
 or device preference is needed for these pure modules. The standalone probe's
 lockfile is separate. The **second PR**, not this PR, requests
-`midir = "=0.11.1"` in the root native manifest and its lockfile update.
+`midir = "=0.11.2"` in the root native manifest and its lockfile update.
 
 #100 owns adding these semantic mappings to the project document, including
 its explicit version decision and persistence validation. There is no serde

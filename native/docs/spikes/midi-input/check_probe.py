@@ -28,7 +28,7 @@ else:
     evidence = json.loads(args.evidence.read_text())
 
 assert evidence["platform"] == "aarch64-apple-darwin"
-assert evidence["backend_candidate"] == "midir =0.11.1 (CoreMIDI, default features)"
+assert evidence["backend_candidate"] == "midir =0.11.2 (CoreMIDI, default features)"
 assert evidence["existing_ports_opened"] == 0
 for field in ("explicit_close_stopped_callbacks", "source_removal_enumerated",
               "stale_port_name_error", "same_name_recreation_changed_port_id",

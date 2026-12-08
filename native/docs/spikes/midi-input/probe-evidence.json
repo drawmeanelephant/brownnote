@@ -1,5 +1,5 @@
 {
-  "backend_candidate": "midir =0.11.1 (CoreMIDI, default features)",
+  "backend_candidate": "midir =0.11.2 (CoreMIDI, default features)",
   "existing_iac_name_count": 0,
   "existing_input_count": 0,
   "existing_ports_opened": 0,
@@ -10,40 +10,40 @@
   "same_name_recreation_changed_port_id": true,
   "samples": [
     {
-      "backend_timestamp_us": 347051711638,
+      "backend_timestamp_us": 38084778127,
       "bytes": [
         145,
         40,
         1
       ],
-      "host_elapsed_ns": 635736583
+      "host_elapsed_ns": 588082958
     },
     {
-      "backend_timestamp_us": 347051886210,
+      "backend_timestamp_us": 38084883310,
       "bytes": [
         145,
         40,
         127
       ],
-      "host_elapsed_ns": 810311500
+      "host_elapsed_ns": 693272833
     },
     {
-      "backend_timestamp_us": 347052084736,
+      "backend_timestamp_us": 38084989288,
       "bytes": [
         145,
         40,
         0
       ],
-      "host_elapsed_ns": 1008835333
+      "host_elapsed_ns": 799244958
     },
     {
-      "backend_timestamp_us": 347052259277,
+      "backend_timestamp_us": 38085091645,
       "bytes": [
         145,
         40,
         64
       ],
-      "host_elapsed_ns": 1183382083
+      "host_elapsed_ns": 901601958
     }
   ],
   "scope": "owned CoreMIDI virtual source only; not IAC, controller, audio, or production input",
