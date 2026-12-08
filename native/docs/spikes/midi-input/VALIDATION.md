@@ -1,5 +1,14 @@
 # MIDI slice validation
 
+## Dependency refresh, 8 December 2026
+
+- `midir` 0.11.2 was rerun through the owned-port probe on macOS 27.3 with
+  rustc 1.99.1. The committed evidence is that run; it found zero existing
+  input ports and passed the same enumeration, connect, timestamp, close,
+  removal, and recreation checks.
+- The only probe-visible API change is the `os::unix` extension trait's move
+  to `ext`. The CoreMIDI evidence scope and limits below are unchanged.
+
 ## Integrated checks, 8 November 2026
 
 The library exports `midi`, and the fixture target imports that export.

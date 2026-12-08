@@ -2405,7 +2405,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn coremidi_virtual_port_end_to_end() {
-        use midir::{MidiOutput, os::unix::VirtualOutput};
+        use midir::{MidiOutput, ext::VirtualOutput};
         let name = format!("brownnote-input-test-{}", std::process::id());
         let mut source = MidiOutput::new("brownnote-input-test-source")
             .map_err(|error| format!("{error:?}"))
