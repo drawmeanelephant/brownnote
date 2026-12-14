@@ -19,7 +19,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "cbaf637dfe5fcf3ec8b3f
 # Same pinned revision as rune: effect layers drawn at El::effect slots by the look compositor.
 rune-fx = { git = "https://github.com/anomalyco/rune", rev = "cbaf637dfe5fcf3ec8b3f1c3ad27246b69742fbf" }
 # Types for the compositor hook only; the version and features come from rune's own wgpu.
-wgpu = { version = "30", default-features = false }
+wgpu = { version = "31", default-features = false }
 cpal = "=0.18.2"
 rtrb = "=0.4.1"
 # MIDI input backend, pinned with probe evidence in native/docs/spikes/midi-input.
