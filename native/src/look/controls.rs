@@ -288,6 +288,7 @@ pub fn pad(skin: &Skin, p: &PadView) -> El {
         .gap(3.0)
         .radius(r)
         .motion(Spring::NONE)
+        .motion_intent(MotionIntent::PULSE)
         .scale(if p.pressed && !skin.reduced_motion {
             0.975
         } else {
@@ -573,6 +574,7 @@ pub fn knob(skin: &Skin, k: &KnobView, control: impl FnOnce(El) -> El) -> El {
             styled(k.display, t.type_.value, p.ink)
                 .w(KNOB + 12.0)
                 .align(Align::Center)
+                .motion_intent(MotionIntent::CUT)
                 .key(format!("{}-value", k.key)),
         )
 }
@@ -685,6 +687,7 @@ pub fn fader(skin: &Skin, f: &FaderView, control: impl FnOnce(El) -> El) -> El {
             styled(f.display, t.type_.value, p.ink)
                 .w(FADER_W + 20.0)
                 .align(Align::Center)
+                .motion_intent(MotionIntent::CUT)
                 .key(format!("{}-value", f.key)),
         )
 }
@@ -773,6 +776,7 @@ pub fn meter(skin: &Skin, m: &MeterView) -> El {
             )
             .w(44.0)
             .align(Align::Center)
+            .motion_intent(MotionIntent::CUT)
             .key("meter")
             .a11y_value(format!("{:.3}", m.level)),
         )

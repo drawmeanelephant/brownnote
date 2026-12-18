@@ -77,7 +77,7 @@ def main():
     p.add_argument("--out", type=Path, default=TMP / "results.json")
     a = p.parse_args()
     if not BIN.is_file():
-        sys.exit(f"missing {BIN}: cargo build --profile perf --bin brownnote-showcase")
+        sys.exit(f"missing {BIN}: cargo build --profile perf --bin brownnote-showcase --features showcase-tooling")
     builds = [("", BIN)] + ([(f" vs {a.vs.name}", a.vs)] if a.vs else [])
     cfgs = [(name + tag, args, binary) for name, args in configs() if a.only in name for tag, binary in builds]
     runs = {name: [] for name, _, _ in cfgs}

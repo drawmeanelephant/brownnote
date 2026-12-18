@@ -126,7 +126,7 @@ fn add_button(s: &State, pad: usize) -> El {
         );
     }
     if rune::popup_menu_supported() {
-        button.on_press_tx(menu_button)
+        button.on_press(menu_button)
     } else {
         button.on_press(move |s: &mut State| s.pedals.add_open = !s.pedals.add_open)
     }

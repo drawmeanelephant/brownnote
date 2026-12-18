@@ -540,7 +540,6 @@ fn tab_keyboard_device_navigation_text_edit_roles_and_status_work_in_real_view()
     focus(&mut rt, "output-apply");
     key(&mut rt, Key::Text(" ".into()));
     assert!(status(&rt.state).starts_with("RETRYING"));
-    rt.frame(0.01);
     assert!(status(&rt.state).contains("silent while opening"));
     let legacy_retry = rt
         .elements()

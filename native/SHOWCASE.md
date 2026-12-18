@@ -47,7 +47,7 @@ Home/End and drags.
 
 ## Capture and measure
 
-Build first: `cargo build --profile perf --bin brownnote-showcase`. Then, from `native/`:
+Build first: `cargo build --profile perf --bin brownnote-showcase --features showcase-tooling`. Then, from `native/`:
 
 ```sh
 python3 scripts/showcase.py stills    # 144 stills: 10 scenes x 3 looks x default/min x 1x/2x, plus tiers, lab, storm

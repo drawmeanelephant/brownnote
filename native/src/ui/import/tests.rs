@@ -427,6 +427,7 @@ fn scenes_expose_accessible_status_and_minimum_size_keyboard_controls_without_io
         let mut rt = runtime();
         let (_, scene) = ui::SCENES.iter().find(|(key, _)| *key == name).unwrap();
         scene(&mut rt.state);
+        rt.invalidate();
         rt.frame(0.0);
         assert!(!rt.state.media.busy(), "scene must not start worker IO");
         for target in ["import-previous", "import-next", "import-cancel"] {

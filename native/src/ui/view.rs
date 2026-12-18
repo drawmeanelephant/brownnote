@@ -8,15 +8,15 @@ use super::{
     midi, pedals, projects, transport,
 };
 use brownnote_native::{engine::Command, kit::PADS};
-use rune::{Cx, Drag, El, Phase, TextStyle, col, el, row, text};
+use rune::{Cx, Drag, El, Phase, TextStyle, Tx, col, el, row, text};
 use std::time::Duration;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let tall = cx.layout_size("window").is_some_and(|[_, h]| h > 720.0);
+    let (w, h) = cx.window_size();
+    let tall = h > 720.0;
     // The header on one line is wider than the minimum window, so its controls
-    // wrap instead of running off the right edge. A commit that cannot measure
-    // the window yet takes the narrow budget, which is the safe one.
-    let narrow = cx.layout_size("window").is_none_or(|[w, _]| w < 900.0);
+    // wrap instead of running off the right edge with the real first-pass width.
+    let narrow = w < 900.0;
     let voices: u32 = s.counts.iter().sum();
     let mut controls = row()
         .key("header-controls")
@@ -47,7 +47,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             header_pill("panic", "PANIC  /  ESC")
                 .gradient(ink("#56382e"), ink("#34251f"))
                 .border_gradient(1.0, ink("#92604d"), ink("#4b342b"))
-                .on_press_tx(|s: &mut State, tx| {
+                .on_press(|s: &mut State, tx: &mut Tx| {
                     transport::panic(s);
                     tx.wake_after(Duration::from_millis(1));
                 }),

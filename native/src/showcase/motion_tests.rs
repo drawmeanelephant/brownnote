@@ -9,18 +9,11 @@ use brownnote_native::{
     look::theme::ThemeId,
     output::Output,
 };
-use rune::motion_gate::{self, AllowRow, Job, Recording, Run};
+use rune::motion_gate::{self, Job, Recording, Run};
 use rune::{Env, Key, Runtime};
 use std::{path::Path, sync::Arc};
 
 const HZ: f64 = 60.0;
-
-const ALLOW: &[AllowRow] = &[AllowRow::new(
-    "text-swap",
-    "",
-    "",
-    "voice counts, the meter readout and the selected sample's name are live readouts: they change with the engine, not as motion",
-)];
 
 fn runtime(theme: ThemeId, reduced_motion: bool) -> Runtime<State> {
     let mut kit = Kit::load(Path::new(DEFAULT_SAMPLES));
@@ -98,5 +91,5 @@ fn motion_gate_every_look_hits_overlaps_panics_and_goes_quiet() {
             }
         }
     }
-    motion_gate::gate_rows(cells, ALLOW);
+    motion_gate::gate_rows(cells, &[]);
 }
