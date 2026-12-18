@@ -85,6 +85,31 @@ class PackageTests(TestCase):
     def test_package_ships_the_native_app_and_the_soundcraft_handoff(self):
         self.assertEqual(package.EXECUTABLES, ["brownnote-native", "brownnote-soundcraft"])
 
+    def test_locked_macos_inventory_has_upstream_notices(self):
+        metadata = json.loads(subprocess.check_output(
+            ["cargo", "metadata", "--locked", "--format-version", "1",
+             "--filter-platform", "aarch64-apple-darwin",
+             "--manifest-path", package.ROOT / "native/Cargo.toml"],
+            cwd=package.ROOT, text=True))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            rust_docs = root / "sysroot/share/doc/rust"
+            (rust_docs / "licenses").mkdir(parents=True)
+            (rust_docs / "COPYRIGHT-library.html").write_text("Rust copyright\n")
+            layout = root / "layout"
+            layout.mkdir()
+            real_output = package.output
+
+            def output(args):
+                if args[:2] == ["rustc", "--print"]:
+                    return str(root / "sysroot")
+                return real_output(args)
+
+            with mock.patch.object(package, "output", side_effect=output):
+                package.inventory(metadata, layout)
+            inventory = json.loads((layout / "dependency-inventory.json").read_text())
+            self.assertTrue(inventory["packages"])
+
     def test_executable_verification_refuses_non_arm64_and_non_system_dylibs(self):
         with tempfile.TemporaryDirectory() as temp:
             binary = Path(temp) / "brownnote-soundcraft"
