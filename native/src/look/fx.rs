@@ -4,7 +4,7 @@
 //! layout, clipping, opacity and hit testing. Nothing here runs on the audio thread.
 
 use crate::look::theme::{GlowKind, Hex, Material, Metal};
-use rune::compose::{Compositor, DeviceKey, Frame};
+use rune::compose::{Compositor, DeviceKey, Frame, GpuHandle};
 use rune::render::{EffectPhase, EffectSite};
 use rune::wgpu;
 use rune::{El, effect};
@@ -12,7 +12,7 @@ use rune_fx::{
     Fx, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, GlowParams, GlowStyle, GrainParams,
     LensParams, LiquidMetalParams, PlasticParams, PulseParams, PulseStyle, Shape, rgb,
 };
-use std::time::Instant;
+use std::{sync::mpsc, time::Instant};
 
 pub mod probe;
 pub use probe::Probe;
@@ -217,10 +217,26 @@ pub trait Settling {
     fn settling(&self, now: f64) -> bool;
 }
 
+const WINDOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+const FX_OPTIONS: FxOptions = FxOptions { dither: true };
+
+struct WarmFx {
+    gpu: GpuHandle,
+    renderer: FxRenderer,
+}
+
+impl WarmFx {
+    fn for_frame(self, key: DeviceKey, format: wgpu::TextureFormat) -> Option<FxRenderer> {
+        (format == WINDOW_FORMAT && self.gpu.key() == key && !self.gpu.is_lost())
+            .then_some(self.renderer)
+    }
+}
+
 /// Draws the frame: Rune's UI with rune-fx layers at their slots.
 #[derive(Default)]
 pub struct Look {
     fx: Option<(DeviceKey, FxRenderer)>,
+    pending: Option<mpsc::Receiver<WarmFx>>,
     live: bool,
     probe: Option<Probe>,
     at: Vec<u32>,
@@ -235,6 +251,54 @@ impl Look {
             probe: Some(Probe::new(label)),
             ..Look::default()
         }
+    }
+
+    /// Start before loading the kit. Only a macOS window can take Rune's prewarmed GPU.
+    pub fn prewarm(&mut self, kinds: impl IntoIterator<Item = u32>) {
+        if !cfg!(target_os = "macos") || rune::is_headless() {
+            return;
+        }
+        let shape = Shape::rounded(0.0, 0.0, 16.0, 16.0, 2.0);
+        let layers: Vec<_> = kinds
+            .into_iter()
+            .filter_map(|kind| {
+                // prepare skips invisible layers, including expired or zero-opacity ripples.
+                let data = if kind == RIPPLE {
+                    [0.0, 0.1, 65_535.0, 0.5]
+                } else {
+                    [0.5; 4]
+                };
+                layer(kind, data, shape, false)
+            })
+            .collect();
+        if layers.is_empty() {
+            return;
+        }
+        let (send, receive) = mpsc::channel();
+        self.pending = Some(receive);
+        rune::prewarm_gpu_with(move |gpu| {
+            let renderer = gpu.with(|device, queue| {
+                let mut fx = FxRenderer::new(device, WINDOW_FORMAT, FX_OPTIONS);
+                fx.set_srgb_blend(true);
+                fx.prepare(
+                    device,
+                    queue,
+                    &FxFrame {
+                        viewport: [16, 16],
+                        scale: 1.0,
+                        layers: &layers,
+                        backdrop: None,
+                        sources: &[],
+                    },
+                );
+                fx
+            });
+            if let Some(renderer) = renderer
+                && !gpu.is_lost()
+            {
+                let _ = send.send(WarmFx { gpu, renderer });
+            }
+        });
     }
 }
 
@@ -252,6 +316,7 @@ impl<S: Settling + 'static> Compositor<S> for Look {
     }
 
     fn release_gpu(&mut self) {
+        self.pending = None;
         self.fx = None;
         if let Some(probe) = self.probe.as_mut() {
             probe.release_gpu();
@@ -289,16 +354,21 @@ impl<S: Settling + 'static> Compositor<S> for Look {
         }
         let key = f.device_key();
         if self.fx.as_ref().is_none_or(|(k, _)| *k != key) {
-            let cache = f.pipeline_cache();
-            self.fx = Some((
-                key,
-                FxRenderer::with_pipeline_cache(
-                    device,
-                    f.format,
-                    FxOptions { dither: true },
-                    cache.as_ref(),
-                ),
-            ));
+            // Never wait for compilation. Dropping the receiver also discards a late result.
+            let fx = self
+                .pending
+                .take()
+                .and_then(|rx| rx.try_recv().ok())
+                .and_then(|warm| warm.for_frame(key, f.format))
+                .unwrap_or_else(|| {
+                    FxRenderer::with_pipeline_cache(
+                        device,
+                        f.format,
+                        FX_OPTIONS,
+                        f.pipeline_cache().as_ref(),
+                    )
+                });
+            self.fx = Some((key, fx));
         }
         let Some((_, fx)) = self.fx.as_mut() else {
             return;
@@ -369,6 +439,43 @@ mod tests {
 
     fn shape() -> Shape {
         Shape::rounded(10.0, 20.0, 100.0, 50.0, 8.0)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "needs a GPU adapter"]
+    fn prewarm_only_adopts_the_live_window_device_and_format() {
+        fn ready(kinds: &[u32]) -> WarmFx {
+            let mut look = Look::default();
+            look.prewarm(kinds.iter().copied());
+            look.pending
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .unwrap()
+        }
+
+        let warm = ready(&[PLASTIC, METAL, GRAIN, GLOW, RIPPLE]);
+        let key = warm.gpu.key();
+        let other = warm
+            .gpu
+            .with(|device, _| rune::render::Renderer::new(device, WINDOW_FORMAT).device_key())
+            .unwrap();
+        let renderer = warm.for_frame(key, WINDOW_FORMAT).unwrap();
+        // Plastic and metal share the fill family, all slots use the normal blend.
+        assert_eq!(renderer.built_pipelines(), 4);
+        drop(renderer);
+        assert!(ready(&[PLASTIC]).for_frame(other, WINDOW_FORMAT).is_none());
+        assert!(
+            ready(&[PLASTIC])
+                .for_frame(key, wgpu::TextureFormat::Rgba8Unorm)
+                .is_none()
+        );
+
+        let stale = ready(&[GLASS]);
+        assert_eq!(stale.gpu.key(), key);
+        assert!(rune::shutdown_gpu());
+        assert!(stale.gpu.is_lost());
+        assert!(stale.for_frame(key, WINDOW_FORMAT).is_none());
     }
 
     #[test]

@@ -15,8 +15,9 @@ mod view;
 use brownnote_native::{
     kit::{DEFAULT_SAMPLES, Kit},
     look::{
-        fx::{KINDS, Look},
-        theme::{FxLevel, ThemeId},
+        controls::Skin,
+        fx::{self, KINDS, Look},
+        theme::{FxLevel, Metal, ThemeId},
     },
     output::Output,
 };
@@ -73,6 +74,31 @@ fn args(args: Vec<String>) -> Result<Args, String> {
     Ok(out)
 }
 
+fn warm_kinds(options: &Options) -> impl Iterator<Item = u32> {
+    let skin = Skin {
+        theme: options.theme.theme(),
+        fx: options.fx,
+        reduced_motion: options.reduced_motion,
+        mask: options.mask,
+    };
+    KINDS
+        .into_iter()
+        .map(|(kind, _)| kind)
+        .filter(move |&kind| {
+            // The lab uses its own full-tier sample cells, including a frosted lens.
+            if options.view == View::Lab {
+                return kind != fx::RIPPLE || !skin.reduced_motion;
+            }
+            skin.uses(kind)
+                && match kind {
+                    fx::GLASS => false,
+                    fx::GRAIN => skin.theme.surfaces.display_grain > 0.0,
+                    fx::METAL => skin.theme.materials.trim != Metal::None,
+                    _ => true,
+                }
+        })
+}
+
 fn main() {
     let args = match args(rune::extra_args().to_vec()) {
         Ok(args) => args,
@@ -81,6 +107,22 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let mut look = if args.probe {
+        let label = format!(
+            "{}/{}{}",
+            args.options.theme.slug(),
+            args.options.fx.slug(),
+            if args.options.mask == fx::ALL_KINDS {
+                String::new()
+            } else {
+                format!("/mask {:#x}", args.options.mask)
+            }
+        );
+        Look::probed(&label)
+    } else {
+        Look::default()
+    };
+    look.prewarm(warm_kinds(&args.options));
     let kit = Kit::load(&args.samples);
     let samples = kit.samples.clone();
     let output = if rune::is_headless() || args.no_audio {
@@ -97,16 +139,6 @@ fn main() {
         Output::open(samples)
             .unwrap_or_else(|e| Output::virtual_driver(kit.samples.clone(), e.to_string(), true))
     };
-    let label = format!(
-        "{}/{}{}",
-        args.options.theme.slug(),
-        args.options.fx.slug(),
-        if args.options.mask == brownnote_native::look::fx::ALL_KINDS {
-            String::new()
-        } else {
-            format!("/mask {:#x}", args.options.mask)
-        }
-    );
     let options = args.options;
     let app = rune::App::new(rune::AppSpec {
         min_size: Some((820.0, 600.0)),
@@ -121,12 +153,11 @@ fn main() {
             view::view,
         )
     })
-    .init(move || State::new(kit, output, &options));
+    .init(move || State::new(kit, output, &options))
+    .compositor(look);
     if args.probe {
-        app.compositor(Look::probed(&label))
-            .on_frame_encoded(latency::frame)
-            .run();
+        app.on_frame_encoded(latency::frame).run();
     } else {
-        app.compositor(Look::default()).run();
+        app.run();
     }
 }
