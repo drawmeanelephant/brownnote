@@ -25,7 +25,8 @@ use std::{
     fs,
     sync::{
         Mutex,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        mpsc,
     },
     time::{Duration, Instant},
 };
@@ -799,6 +800,18 @@ fn pinned_ladspa_plate_renders_auditions_and_exports_through_the_app() {
     fs::copy(&built, &installed).unwrap();
 
     let mut rt = runtime(&cache);
+    let (started, started_rx) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+    let gate_armed = Arc::new(AtomicBool::new(false));
+    let render_gate = gate_armed.clone();
+    rt.state.pedals.plugins.render_fn = Arc::new(move |request, helpers, limits, cancel| {
+        if render_gate.swap(false, Relaxed) {
+            started.send(()).unwrap();
+            release_rx.lock().unwrap().recv().unwrap();
+        }
+        offline::render(request, helpers, limits, cancel)
+    });
     open_plugins(&mut rt, PAD);
     load(&mut rt, &installed, PLATE_ID);
     let text = status(&rt);
@@ -826,8 +839,15 @@ fn pinned_ladspa_plate_renders_auditions_and_exports_through_the_app() {
     // A hit while an edit renders keeps the voice already playing on its slot.
     hit(&mut rt, PAD);
     let playing_slot = playback_slot(&rt, PAD);
+    gate_armed.store(true, Relaxed);
     tap(&mut rt, &format!("plugin-param-{}", blend.id));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while started_rx.try_recv().is_err() {
+        assert!(Instant::now() < deadline, "the edit render did not start");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     hit(&mut rt, PAD);
+    release.send(()).unwrap();
     settle(&mut rt);
     assert!(status(&rt).starts_with("READY"), "{}", status(&rt));
     assert_ne!(playback_slot(&rt, PAD), playing_slot);
