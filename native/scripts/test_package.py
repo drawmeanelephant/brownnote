@@ -109,6 +109,11 @@ class PackageTests(TestCase):
                 package.inventory(metadata, layout)
             inventory = json.loads((layout / "dependency-inventory.json").read_text())
             self.assertTrue(inventory["packages"])
+            entries = {entry["package"]: entry for entry in inventory["packages"]}
+            self.assertEqual(entries["accesskit-0.25.2"]["supplement_revision"],
+                             "f3026222559c7f5f46d8f25cb7404de68eb149f0")
+            self.assertEqual(entries["accesskit_consumer-0.39.3"]["supplement_revision"],
+                             "6d0a5fef47a2b4a4395b8689eb6db9d35874f7f8")
 
     def test_executable_verification_refuses_non_arm64_and_non_system_dylibs(self):
         with tempfile.TemporaryDirectory() as temp:
