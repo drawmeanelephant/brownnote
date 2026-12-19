@@ -1,6 +1,6 @@
 //! Frame timing for measurement runs: CPU per frame (Rune's update and this compositor's encode),
 //! GPU per frame from timestamps on two passes that bracket the frame, and the frames on which
-//! rune-fx compiled a pipeline. The GPU bracket adds one clear pass and one load/store pass to
+//! rune-fx compiled a pipeline. The GPU bracket adds two load/store passes to
 //! every timed frame, so compare probed runs with probed runs.
 
 use rune::wgpu;
@@ -59,7 +59,6 @@ impl Probe {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
-        clear: [f32; 4],
     ) {
         if !self.tried_timer {
             self.tried_timer = true;
@@ -80,12 +79,8 @@ impl Probe {
                 beginning_of_pass_write_index: Some(0),
                 end_of_pass_write_index: None,
             };
-            let load = wgpu::LoadOp::Clear(wgpu::Color {
-                r: f64::from(clear[0]),
-                g: f64::from(clear[1]),
-                b: f64::from(clear[2]),
-                a: f64::from(clear[3]),
-            });
+            // The timestamp must leave retained pixels untouched.
+            let load = wgpu::LoadOp::Load;
             drop(pass(encoder, target, load, Some(writes)));
         }
     }
@@ -128,6 +123,10 @@ impl Probe {
             pixels,
             live,
         });
+        // Fixed-length window traces can exit before the instrument settles.
+        if self.print_bursts && self.frames.len() == 120 {
+            eprintln!("first 120: {}", self.summary());
+        }
         if self.print_bursts && self.was_live && !live {
             eprintln!("{}", self.report(self.burst_start, self.gpu_burst_start));
             self.burst_start = self.frames.len();

@@ -29,6 +29,7 @@ struct Args {
     samples: PathBuf,
     no_audio: bool,
     probe: bool,
+    partial: bool,
 }
 
 fn args(args: Vec<String>) -> Result<Args, String> {
@@ -37,6 +38,7 @@ fn args(args: Vec<String>) -> Result<Args, String> {
         samples: DEFAULT_SAMPLES.into(),
         no_audio: false,
         probe: false,
+        partial: false,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -65,6 +67,7 @@ fn args(args: Vec<String>) -> Result<Args, String> {
             }
             "--reduced-motion" => out.options.reduced_motion = true,
             "--lab" => out.options.view = View::Lab,
+            "--partial-frames" => out.partial = true,
             "--probe" => out.probe = true,
             "--samples" => out.samples = value("--samples")?.into(),
             "--no-audio" => out.no_audio = true,
@@ -122,6 +125,7 @@ fn main() {
     } else {
         Look::default()
     };
+    look = look.with_partial_frames(args.partial);
     look.prewarm(warm_kinds(&args.options));
     let kit = Kit::load(&args.samples);
     let samples = kit.samples.clone();
