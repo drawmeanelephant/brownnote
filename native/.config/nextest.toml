@@ -24,3 +24,10 @@ success-output = "never"
 path = "junit.xml"
 store-success-output = false
 store-failure-output = true
+
+# One Rune gate renders 18 recordings and uses the available cores itself.
+# Hosted macOS runners have exceeded two minutes even on isolated retries.
+[[profile.ci.overrides]]
+filter = 'test(=motion_tests::motion_gate_every_look_hits_overlaps_panics_and_goes_quiet)'
+threads-required = 'num-test-threads'
+slow-timeout = { period = "60s", terminate-after = 5 }
