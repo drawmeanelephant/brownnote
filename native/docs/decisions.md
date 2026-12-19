@@ -130,6 +130,63 @@ An entry marked **Revisit** names the evidence that should reopen it.
   project format change: one contract, checked when recording, saving and
   opening.
 
+### VST3 hosting
+
+[VST3 hosting](vst3-hosting.md) carries the diagrams, protocol tables and
+measurements. These are the decisions behind it.
+
+- **D23. VST3 bindings.** Host VST3 through the `vst3` crate (`=0.3.0`), Rust
+  bindings generated from Steinberg's interface headers. It is MIT OR
+  Apache-2.0 and depends on one crate, `com-scrape-types` (`=0.1.1`). It is a
+  dependency of the plugin-host workspace only: the app crate keeps denying
+  `unsafe` and gains no VST3 dependency. Steinberg's SDK has been MIT since
+  2026, but no SDK source is vendored or compiled, and JUCE is not
+  introduced. **Revisit** only if the crate stops tracking the SDK.
+- **D24. One helper binary, three roles.** `brownnote-vst3` takes `scan`,
+  `live` or `offline` and hosts at most one plugin instance per process. It
+  is its own package (`native/plugin-host/vst3-host`), so the CLAP and LADSPA
+  helpers' build graph does not change. The app never loads plugin code and
+  the audio callback is untouched. The scanner reads the factory and creates
+  no instance, so a broken plugin cannot take the app down and a hanging one
+  costs only its timeout.
+- **D25. The main thread owns the plugin.** In the `live` and `offline`
+  roles the main thread creates the factory and makes every call except
+  `process()`, and it runs the AppKit run loop. The protocol thread that
+  reads stdin calls `process()`. That is the VST3 thread contract, and it is
+  what JUCE's wrapper relies on on macOS: it creates its message manager on
+  the thread that calls `GetPluginFactory` and services it from the main run
+  loop. (JUCE's `IRunLoop` bridging exists only on Linux.)
+- **D26. Protocols.** A live VST3 instrument keeps the live protocol's
+  framing and session, as `backend: "vst3"`. Protocol version 2 adds the
+  editor, main-thread parameter edits and plugin-initiated notifications as
+  optional messages that only the VST3 helper sends; the CLAP helper stays
+  version 1, byte for byte. A VST3 effect uses the offline protocol
+  unchanged. Scanning is a new one-request JSON protocol.
+- **D27. VST3 identity.** `backend` is `vst3`; the ID is the class ID as 32
+  uppercase hex digits; the artifact is the SHA-256 of the bundle's Mach-O;
+  `abi` is `vst3` plus the SDK version the class declares; `version` is the
+  class version. The bundle path stays a machine hint. The project document
+  accepts `vst3` beside `clap`; LADSPA instruments remain unsupported.
+- **D28. VST3 state.** One opaque, bounded blob that frames the component
+  state and then the controller state behind a magic and a version. The
+  component is restored first. An unknown version is refused whole, never
+  partly applied. A missing plugin leaves its identity in the project and its
+  retained takes play (D8, D4, unchanged).
+- **D29. Editor.** The plugin's own editor opens in a window owned by the
+  helper process, attached to that window's content view. Process isolation
+  is kept: a broken editor ends the helper and never the app.
+- **D30. MIDI.** Notes are always VST3 events. Sustain stays applied by the
+  host, as for CLAP, so it works with every plugin and no note can stick.
+  Pitch bend, modulation and other controllers go through `IMidiMapping` when
+  the plugin implements it and are reported unsupported when it does not.
+- **D31. Effects.** A VST3 audio effect runs through the existing offline
+  renderer first, beside CLAP and LADSPA pad stages. Live VST3 effect
+  processing is not part of this change.
+- **D32. Scan cache.** Scan results live in a machine-local JSON cache under
+  the app's preferences directory, keyed by path, size, modification time and
+  artifact hash. A failure is cached too, so a known-broken plugin is not
+  loaded again until the user asks for a rescan.
+
 ## How lanes plug into the app
 
 - A feature's UI goes in its own `native/src/ui/<feature>.rs`, following
