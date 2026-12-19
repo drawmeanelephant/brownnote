@@ -234,10 +234,13 @@ Rust edition 2024, minimum Rust 1.99. No project toolchain override is installed
 
 Direct dependencies:
 
-- Rune git revision `cbaf637dfe5fcf3ec8b3f1c3ad27246b69742fbf`,
-  default features, from <https://github.com/anomalyco/rune>.
-- rune-fx from the same revision, and wgpu 30 for the compositor hook's types
-  (features come from Rune's own wgpu). Only the look showcase draws with them.
+- Rune git revision `6365b8198c58fc295ca0a532d671b5c98f9c8cb3`,
+  from <https://github.com/anomalyco/rune>. Default features are disabled;
+  Brownnote re-enables accessibility, embedded fonts, Metal, Wayland
+  client-side decorations and X11.
+- rune-fx from the same revision. The compositor hook uses `rune::wgpu`;
+  Brownnote has no direct wgpu dependency. Only the look showcase draws with
+  them.
 - cpal `=0.18.2`, rtrb `=0.4.1`, hound `=3.5.1`.
 - serde with derive, serde_json, and sha2 `=0.11.3` support project data,
   machine preferences, and content hashes. `Cargo.lock` fixes resolved versions.
