@@ -28,7 +28,8 @@ def exchange(child, tag, payload=b"", expected=None):
     if length > 32 << 20:
         raise RuntimeError("oversize reply")
     data = child.stdout.read(length)
-    if response != (expected or tag) or len(data) != length:
+    allowed = (b"T", b"U") if tag == b"S" else (expected or tag,)
+    if response not in allowed or len(data) != length:
         raise RuntimeError(f"unexpected reply to {tag}: {response} {data[:256]!r}")
     return data
 

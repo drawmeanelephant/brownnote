@@ -67,6 +67,9 @@ If stdin closes early the helper exits 0 without a reply.
 
 4. App may send `S` (save state) between blocks; the helper replies `T`
    (state): one byte flag, then the state bytes if the flag is 1.
+   VST3 replies with `U` instead of `T` for the first snapshot after
+   `setDirty(true)`. The payload is identical. The app counts these edits
+   separately from parameter changes for autosave and open checks.
 5. App sends `E` (end) to finish. The helper stops processing, saves state,
    deactivates, replies `D` (done, same payload shape as `T`) and exits 0.
 6. VST3 only, between blocks: the app may send `Q` (parameter snapshot);

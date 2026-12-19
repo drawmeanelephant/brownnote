@@ -156,7 +156,10 @@ fn stream(
                     let samples = audio.process(frames, events, &[])?;
                     clap_live::write_block(out, frames, &samples, &[])
                 }
-                Some(Message::SaveState) => clap_live::frame(out, b'T', &request(Request::Save)?),
+                Some(Message::SaveState) => {
+                    let tag = if audio.take_dirty() { b'U' } else { b'T' };
+                    clap_live::frame(out, tag, &request(Request::Save)?)
+                }
                 Some(command @ (Message::Query | Message::Editor)) => {
                     let (tag, response) = if matches!(command, Message::Query) {
                         (b'Q', audio.query())

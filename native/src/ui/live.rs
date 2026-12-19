@@ -71,6 +71,7 @@ struct Capture {
 pub struct Live {
     pub visible: bool,
     browser: browser::Browser,
+    pub(super) prior_editor_edits: u64,
     editor: Option<mpsc::Receiver<Result<(), LiveError>>>,
     query: Option<mpsc::Receiver<Result<Vec<Param>, LiveError>>>,
     synced: Option<std::time::Instant>,
@@ -179,6 +180,14 @@ impl Live {
         self.session.as_ref().map(|session| session.host.status())
     }
 
+    pub(super) fn editor_revision(&self) -> u64 {
+        self.prior_editor_edits
+            + self
+                .session
+                .as_ref()
+                .map_or(0, |s| s.host.editor_revision())
+    }
+
     /// The project record to save, with the host's current opaque state and
     /// parameters folded in. A running host that cannot answer blocks the save
     /// rather than writing stale state.
@@ -205,6 +214,7 @@ impl Live {
         if let Some(session) = self.session.take()
             && let Ok(stage) = session.host.save_state()
         {
+            self.prior_editor_edits += session.host.editor_revision();
             let previous = self.document.take();
             let enabled = previous.as_ref().is_none_or(|doc| doc.enabled);
             let mut document = LiveInstrumentDocument::from_stage(
@@ -774,14 +784,15 @@ impl Live {
         self.error = None;
     }
 
-    /// Refreshes the observable status. Returns whether what the view shows
-    /// changed; a disabled instrument keeps the fault text visible.
     pub fn tracks_controller(&self) -> bool {
-        self.visible
-            && self.session.as_ref().is_some_and(|s| {
-                s.host.info().plugin.backend == Backend::Vst3
-                    && s.host.status().state == LiveState::Running
-            })
+        self.visible && self.has_vst3_session()
+    }
+
+    pub(super) fn has_vst3_session(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| {
+            s.host.info().plugin.backend == Backend::Vst3
+                && s.host.status().state == LiveState::Running
+        })
     }
 
     fn poll_controller(&mut self) -> bool {

@@ -276,6 +276,7 @@ pub struct LiveStatus {
 
 #[derive(Default)]
 struct Shared {
+    editor_revision: AtomicU64,
     clock: AtomicU64,
     rendered: AtomicU64,
     state: AtomicU8,
@@ -577,7 +578,26 @@ fn open_helper(stage: &Stage, config: &LiveConfig) -> Result<(Helper, PluginInfo
             found: Box::new(info.plugin),
         });
     }
+    validate_controls(info.plugin.backend, info.params.len())?;
     Ok((helper, info))
+}
+
+fn validate_controls(backend: Backend, count: usize) -> Result<(), LiveError> {
+    use crate::pedals::offline::MAX_PARAMS;
+    if backend == Backend::Vst3 && count > MAX_PARAMS {
+        return Err(LiveError::Invalid(format!(
+            "VST3 instrument exposes {count} parameters, but projects support at most {MAX_PARAMS}"
+        )));
+    }
+    Ok(())
+}
+
+#[test]
+fn vst3_instrument_must_fit_project_before_selection() {
+    use crate::pedals::offline::MAX_PARAMS;
+    assert!(validate_controls(Backend::Vst3, MAX_PARAMS).is_ok());
+    assert!(validate_controls(Backend::Vst3, MAX_PARAMS + 1).is_err());
+    assert!(validate_controls(Backend::Clap, MAX_PARAMS + 1).is_ok());
 }
 
 pub fn instrument_backend(location: &std::path::Path) -> Backend {
@@ -616,6 +636,7 @@ pub fn identify(
         .open(&open, None, timeout)
         .map_err(LiveError::Helper)?
         .map_err(LiveError::Unavailable)?;
+    validate_controls(info.plugin.backend, info.params.len())?;
     let _ = process.end(timeout);
     Ok(info)
 }
@@ -695,6 +716,10 @@ impl LiveHost {
     /// What the helper reported when the plugin was first opened.
     pub fn info(&self) -> &PluginInfo {
         &self.info
+    }
+
+    pub fn editor_revision(&self) -> u64 {
+        self.shared.editor_revision.load(RELAXED)
     }
 
     pub fn status(&self) -> LiveStatus {
@@ -1173,7 +1198,10 @@ impl Worker {
             });
         };
         match helper.save_state(self.close_timeout) {
-            Ok(Ok(state)) => {
+            Ok(Ok((state, dirty))) => {
+                if dirty {
+                    self.shared.editor_revision.fetch_add(1, RELAXED);
+                }
                 self.stage.state = state.map(Arc::from);
                 Ok(self.stage.clone())
             }

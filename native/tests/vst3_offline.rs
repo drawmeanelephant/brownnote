@@ -36,7 +36,7 @@ fn airwindows_vst3_renders_wet_stereo_tail_edits_and_reloads_state() {
     let info = offline::probe(
         &helpers,
         Backend::Vst3,
-        AIRWINDOWS,
+        "",
         &bundle,
         RATE,
         Layout::Stereo,

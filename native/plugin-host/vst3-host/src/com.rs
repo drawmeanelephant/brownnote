@@ -13,7 +13,7 @@ use std::{
     ptr,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicPtr, Ordering},
+        atomic::{AtomicBool, AtomicPtr, Ordering},
     },
 };
 use vst3::{Class, ComPtr, ComWrapper, Interface};
@@ -416,10 +416,15 @@ pub struct HostState {
     /// Values the host is pushing into the controller, so the plugin's own
     /// `performEdit` echo of them is recognised and not queued twice.
     host_edits: Mutex<Vec<(ParamID, ParamValue)>>,
+    dirty: AtomicBool,
     notices: Mutex<Vec<Notice>>,
 }
 
 impl HostState {
+    pub fn take_dirty(&self) -> bool {
+        self.dirty.swap(false, Ordering::AcqRel)
+    }
+
     fn push(&self, notice: Notice) {
         let mut notices = locked!(self.notices);
         if notices.len() >= MAX_NOTICES {
@@ -531,6 +536,10 @@ impl IComponentHandlerTrait for ComponentHandler {
 
 impl IComponentHandler2Trait for ComponentHandler {
     unsafe fn setDirty(&self, state: TBool) -> tresult {
+        // A later reset cannot retract an edit the app has yet to see.
+        if state != 0 {
+            self.state.dirty.store(true, Ordering::Release);
+        }
         self.state.push(Notice::Dirty(state != 0));
         kResultTrue
     }
@@ -717,13 +726,19 @@ impl IBStreamTrait for ByteStream {
             return kResultFalse;
         }
         let mut bytes = locked!(self.bytes);
-        if bytes.len() + num_bytes as usize > MAX_STREAM_BYTES {
+        let mut position = locked!(self.position);
+        let end = *position + num_bytes as usize;
+        if end > MAX_STREAM_BYTES {
             *locked!(self.overflow) = true;
             return kResultFalse;
         }
         // SAFETY: the caller guarantees `num_bytes` readable bytes.
         let added = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), num_bytes as usize) };
-        bytes.extend_from_slice(added);
+        if end > bytes.len() {
+            bytes.resize(end, 0);
+        }
+        bytes[*position..end].copy_from_slice(added);
+        *position = end;
         if !num_bytes_written.is_null() {
             // SAFETY: a writable out-parameter.
             unsafe { num_bytes_written.write(num_bytes) };
@@ -1073,6 +1088,27 @@ mod tests {
     }
 
     #[test]
+    fn stream_backpatch_preserves_payload_and_advances_cursor() {
+        let stream = ByteStream::writing();
+        let raw = stream.as_com_ref::<IBStream>().unwrap();
+        let mut at = -1;
+        assert_eq!(
+            call!(raw.write(bytes(b"0000DATA"), 8, ptr::null_mut())),
+            kResultTrue
+        );
+        assert_eq!(call!(raw.tell(&mut at)), kResultTrue);
+        assert_eq!(at, 8);
+        assert_eq!(call!(raw.seek(0, SEEK_SET, ptr::null_mut())), kResultTrue);
+        assert_eq!(
+            call!(raw.write(bytes(b"0004"), 4, ptr::null_mut())),
+            kResultTrue
+        );
+        assert_eq!(call!(raw.tell(&mut at)), kResultTrue);
+        assert_eq!(at, 4);
+        assert_eq!(stream.written().unwrap(), b"0004DATA");
+    }
+
+    #[test]
     fn a_write_stream_stops_at_its_bound_and_a_read_stream_refuses_writes() {
         let stream = ByteStream::writing();
         let raw = stream.as_com_ref::<IBStream>().unwrap();
@@ -1082,6 +1118,11 @@ mod tests {
         );
         assert_eq!(stream.written().unwrap(), b"hello");
         locked!(stream.bytes).resize(MAX_STREAM_BYTES, 0);
+        assert_eq!(call!(raw.seek(-1, SEEK_END, ptr::null_mut())), kResultTrue);
+        assert_eq!(
+            call!(raw.write(bytes(b"x"), 1, ptr::null_mut())),
+            kResultTrue
+        );
         assert_eq!(
             call!(raw.write(bytes(b"!"), 1, ptr::null_mut())),
             kResultFalse
@@ -1265,6 +1306,8 @@ mod tests {
         );
         assert_eq!(call!(base.restartComponent(kReloadComponent)), kResultFalse);
         assert_eq!(call!(handler.setDirty(1)), kResultTrue);
+        assert!(state.take_dirty());
+        assert!(!state.take_dirty());
         assert_eq!(call!(handler.startGroupEdit()), kNotImplemented);
         assert_eq!(state.take_pending(), vec![(3, 0.75)]);
         assert_eq!(

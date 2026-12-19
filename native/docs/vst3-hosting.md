@@ -182,9 +182,17 @@ values) and `G` (open the editor). Parameter edits are applied by the
 helper's main thread. The CLAP helper speaks the same version 1 framing and
 rejects `Q` and `G`; its byte stream is unchanged.
 
+The app rejects live instruments with more than 4,096 exposed controls
+before selection so every parameter snapshot fits the project format.
+The first state snapshot after an editor dirty notification uses reply
+`U` with the usual `T` payload. This lets autosave track opaque edits
+without treating every change in serialized bytes as a user edit.
+
 ### Offline effect
 
 [PROTOCOL.md](../src/pedals/offline/PROTOCOL.md), version 1, unchanged.
+A blank class ID during probing selects the first effect. Subsequent
+renders require the discovered class ID and full plugin identity.
 
 ## Failure and recovery
 

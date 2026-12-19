@@ -67,7 +67,7 @@ enum Reply {
         samples: Vec<f32>,
         ends: Vec<NoteEnd>,
     },
-    State(Option<Vec<u8>>),
+    State(Option<Vec<u8>>, bool),
     Done(Option<Vec<u8>>),
     Error(HelperError),
 }
@@ -202,7 +202,8 @@ fn read_reply(input: &mut impl Read) -> io::Result<Option<Reply>> {
         b'Q' => {
             let values: Vec<Param> =
                 serde_json::from_slice(&payload).map_err(|e| invalid(e.to_string()))?;
-            if values.windows(2).any(|w| w[0].id >= w[1].id)
+            if values.len() > crate::pedals::offline::MAX_PARAMS
+                || values.windows(2).any(|w| w[0].id >= w[1].id)
                 || values.iter().any(|p| !(0.0..=1.0).contains(&p.value))
             {
                 return Err(invalid("invalid VST3 controller snapshot"));
@@ -244,7 +245,7 @@ fn read_reply(input: &mut impl Read) -> io::Result<Option<Reply>> {
                     .collect(),
             }
         }
-        b'T' => Reply::State(state(&payload)?),
+        b'T' | b'U' => Reply::State(state(&payload)?, tag[0] == b'U'),
         b'D' => Reply::Done(state(&payload)?),
         b'X' => Reply::Error(
             serde_json::from_slice(&payload).map_err(|error| invalid(error.to_string()))?,
@@ -407,7 +408,7 @@ impl Helper {
             Reply::Editor => "editor",
             Reply::Ready(_) => "ready",
             Reply::Block { .. } => "block",
-            Reply::State(_) => "state",
+            Reply::State(..) => "state",
             Reply::Done(_) => "done",
             Reply::Error(_) => "error",
         };
@@ -475,10 +476,10 @@ impl Helper {
         }
     }
 
-    pub fn save_state(&mut self, timeout: Duration) -> Answer<Option<Vec<u8>>> {
+    pub fn save_state(&mut self, timeout: Duration) -> Answer<(Option<Vec<u8>>, bool)> {
         self.send(frame(b'S', &[]))?;
         match self.recv(timeout)? {
-            Reply::State(state) => Ok(Ok(state)),
+            Reply::State(state, dirty) => Ok(Ok((state, dirty))),
             Reply::Error(error) => Ok(Err(error)),
             other => Err(self.unexpected("state", &other)),
         }
@@ -500,4 +501,17 @@ impl Drop for Helper {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+#[test]
+fn dirty_snapshot_carries_the_same_opaque_bytes_as_a_clean_snapshot() -> io::Result<()> {
+    for &tag in b"TU" {
+        let bytes = frame(tag, b"\x01BNV3")?;
+        let Some(Reply::State(Some(blob), dirty)) = read_reply(&mut bytes.as_slice())? else {
+            panic!("expected state");
+        };
+        assert_eq!(blob, b"BNV3");
+        assert_eq!(dirty, tag == b'U');
+    }
+    Ok(())
 }

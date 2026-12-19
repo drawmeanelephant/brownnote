@@ -155,6 +155,8 @@ impl Session {
         s.parameters(o)?;
         s.refresh()?;
         s.activate(live)?;
+        // Initialization and preset restoration precede user edits.
+        s.state.take_dirty();
         Ok(s)
     }
 
@@ -389,6 +391,10 @@ pub struct Audio<'a> {
     clock: i64,
 }
 impl Audio<'_> {
+    pub fn take_dirty(&self) -> bool {
+        self.state.take_dirty()
+    }
+
     /// Read the last known values without requiring an AppKit round-trip.
     pub fn query(&self) -> Result<Vec<u8>> {
         serde_json::to_vec(&self.state.snapshot()).map_err(|_| "param-rejected")
