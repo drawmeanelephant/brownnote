@@ -70,7 +70,7 @@ def main():
     p.add_argument("--out", type=Path, default=TMP / "results.json")
     a = p.parse_args()
     if not BIN.is_file():
-        sys.exit(f"missing {BIN}: cargo build --profile perf --bin brownnote-showcase --features showcase-tooling")
+        sys.exit(f"missing {BIN}: cargo build --profile perf --bin brownnote-showcase")
     cfgs = [c for c in configs() if a.only in c[0]]
     runs = {name: [] for name, _ in cfgs}
     for k in range(a.runs):
