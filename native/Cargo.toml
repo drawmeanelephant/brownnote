@@ -14,17 +14,14 @@ path = "src/showcase/main.rs"
 name = "brownnote-soundcraft"
 path = "src/bin/brownnote-soundcraft.rs"
 
-[features]
-# Release/perf showcase measurement builds opt back into Rune's headless tooling;
-# production binaries stay free of it.
-showcase-tooling = ["rune/tooling"]
-
 [dependencies]
 # Accessibility, embedded fonts, native Metal, Wayland client-side decorations and X11 keep the
 # app's platform behavior. Optional media codecs, image formats and Hunspell stay out because
 # Brownnote does not use them; at this revision Rune's core media and spell adapters are not
-# optional yet.
-rune = { git = "https://github.com/anomalyco/rune", rev = "6365b8198c58fc295ca0a532d671b5c98f9c8cb3", default-features = false, features = ["accessibility", "embedded-fonts", "metal-backend", "wayland-csd-title", "x11"] }
+# optional yet. `tooling` stays in: this revision gates `--tree`, `--script`, `--at` and Rune's
+# other agent flags behind it, and scripts/package_macos.py inspects the packaged release app
+# (whose build command passes no features) through them.
+rune = { git = "https://github.com/anomalyco/rune", rev = "6365b8198c58fc295ca0a532d671b5c98f9c8cb3", default-features = false, features = ["accessibility", "embedded-fonts", "metal-backend", "tooling", "wayland-csd-title", "x11"] }
 # Same pinned revision as rune: effect layers drawn at El::effect slots by the look compositor.
 rune-fx = { git = "https://github.com/anomalyco/rune", rev = "6365b8198c58fc295ca0a532d671b5c98f9c8cb3" }
 cpal = "=0.18.2"

@@ -6,7 +6,7 @@
   python3 scripts/showcase.py sheet    [--out DIR]   comparison sheets from the stills (needs Pillow)
   python3 scripts/showcase.py docs     [--out DIR]   copy the sheets and side-by-side clip to docs/showcase
 
-Build first: cargo build --profile perf --bin brownnote-showcase --features showcase-tooling. Every capture is a fresh
+Build first: cargo build --profile perf --bin brownnote-showcase. Every capture is a fresh
 headless process on Rune's virtual clock, so frames are deterministic; they say nothing about
 desktop smoothness.
 """
@@ -161,7 +161,7 @@ def main():
     p.add_argument("--out", type=Path, default=NATIVE / "target" / "showcase")
     a = p.parse_args()
     if not BIN.is_file():
-        sys.exit(f"missing {BIN}: cargo build --profile perf --bin brownnote-showcase --features showcase-tooling")
+        sys.exit(f"missing {BIN}: cargo build --profile perf --bin brownnote-showcase")
     {"stills": lambda: stills(a.out / "stills"), "clips": lambda: clips(a.out / "clips"),
      "sheet": lambda: sheet(a.out / "stills"), "docs": lambda: docs(a.out)}[a.what]()
 
