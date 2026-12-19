@@ -85,6 +85,36 @@ class PackageTests(TestCase):
     def test_package_ships_the_native_app_and_the_soundcraft_handoff(self):
         self.assertEqual(package.EXECUTABLES, ["brownnote-native", "brownnote-soundcraft"])
 
+    def test_locked_macos_inventory_has_upstream_notices(self):
+        metadata = json.loads(subprocess.check_output(
+            ["cargo", "metadata", "--locked", "--format-version", "1",
+             "--filter-platform", "aarch64-apple-darwin",
+             "--manifest-path", package.ROOT / "native/Cargo.toml"],
+            cwd=package.ROOT, text=True))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            rust_docs = root / "sysroot/share/doc/rust"
+            (rust_docs / "licenses").mkdir(parents=True)
+            (rust_docs / "COPYRIGHT-library.html").write_text("Rust copyright\n")
+            layout = root / "layout"
+            layout.mkdir()
+            real_output = package.output
+
+            def output(args):
+                if args[:2] == ["rustc", "--print"]:
+                    return str(root / "sysroot")
+                return real_output(args)
+
+            with mock.patch.object(package, "output", side_effect=output):
+                package.inventory(metadata, layout)
+            inventory = json.loads((layout / "dependency-inventory.json").read_text())
+            self.assertTrue(inventory["packages"])
+            entries = {entry["package"]: entry for entry in inventory["packages"]}
+            self.assertEqual(entries["accesskit-0.25.2"]["supplement_revision"],
+                             "f3026222559c7f5f46d8f25cb7404de68eb149f0")
+            self.assertEqual(entries["accesskit_consumer-0.39.3"]["supplement_revision"],
+                             "6d0a5fef47a2b4a4395b8689eb6db9d35874f7f8")
+
     def test_executable_verification_refuses_non_arm64_and_non_system_dylibs(self):
         with tempfile.TemporaryDirectory() as temp:
             binary = Path(temp) / "brownnote-soundcraft"

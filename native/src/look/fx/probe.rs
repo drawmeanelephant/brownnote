@@ -3,6 +3,7 @@
 //! rune-fx compiled a pipeline. The GPU bracket adds one clear pass and one load/store pass to
 //! every timed frame, so compare probed runs with probed runs.
 
+use rune::wgpu;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -45,6 +46,11 @@ impl Probe {
             gpu_burst_start: 0,
             was_live: false,
         }
+    }
+
+    pub(super) fn release_gpu(&mut self) {
+        self.timer = None;
+        self.tried_timer = false;
     }
 
     pub(super) fn begin(

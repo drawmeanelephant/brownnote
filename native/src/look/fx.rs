@@ -5,7 +5,8 @@
 
 use crate::look::theme::{GlowKind, Hex, Material, Metal};
 use rune::compose::{Compositor, DeviceKey, Frame};
-use rune::render::{EffectPhase, EffectSite, KIND_EFFECT};
+use rune::render::{EffectPhase, EffectSite};
+use rune::wgpu;
 use rune::{El, effect};
 use rune_fx::{
     Fx, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, GlowParams, GlowStyle, GrainParams,
@@ -250,6 +251,17 @@ impl<S: Settling + 'static> Compositor<S> for Look {
         self.live
     }
 
+    fn release_gpu(&mut self) {
+        self.fx = None;
+        if let Some(probe) = self.probe.as_mut() {
+            probe.release_gpu();
+        }
+    }
+
+    fn draws_own(&self) -> bool {
+        !self.at.is_empty()
+    }
+
     fn summary(&mut self, _device: &wgpu::Device) -> Option<String> {
         self.probe.as_ref().map(Probe::summary)
     }
@@ -257,39 +269,45 @@ impl<S: Settling + 'static> Compositor<S> for Look {
     fn render(&mut self, f: &mut Frame<'_, S>) {
         let started = Instant::now();
         let (device, queue, size) = (f.device, f.queue, f.size);
-        let reduced = f.rt.reduced_motion;
+        let reduced = f.rt.reduced_motion();
         self.at.clear();
         self.layers.clear();
         self.slots.clear();
-        for (n, i) in f.rt.instances.iter().enumerate() {
-            if i.params[1] != KIND_EFFECT {
-                continue;
-            }
-            let mark = f.rt.marks.get(n).copied().unwrap_or(0);
-            let k = i.params[3];
-            let [x, y, w, h] = i.rect.map(|v| v / k);
+        for slot in f.rt.effect_slots() {
+            let i = slot.instance;
+            let k = slot.scale;
+            let [x, y, w, h] = slot.rect.map(|v| v / k);
             let r = i.radii.iter().fold(0.0f32, |a, v| a.max(v.abs())) / k;
-            let Some(layer) = layer(mark, i.uv, Shape::rounded(x, y, w, h, r), reduced) else {
+            let Some(layer) = layer(slot.mark, slot.data, Shape::rounded(x, y, w, h, r), reduced)
+            else {
                 continue;
             };
-            self.at.push(n as u32);
+            self.at.push(slot.index);
             self.layers.push(layer);
             self.slots
                 .push(FxSlot::default().scale(k).clip(i.clip, i.fade));
         }
         let key = f.device_key();
         if self.fx.as_ref().is_none_or(|(k, _)| *k != key) {
+            let cache = f.pipeline_cache();
             self.fx = Some((
                 key,
-                FxRenderer::new(device, f.format, FxOptions { dither: true }),
+                FxRenderer::with_pipeline_cache(
+                    device,
+                    f.format,
+                    FxOptions { dither: true },
+                    cache.as_ref(),
+                ),
             ));
         }
         let Some((_, fx)) = self.fx.as_mut() else {
             return;
         };
         fx.set_srgb_blend(f.srgb_blend());
+        fx.set_fade_stops(f.fade_stops());
         fx.add_format(device, wgpu::TextureFormat::Rgba16Float);
         let built = fx.built_pipelines();
+        let cache_built = fx.compiled_pipeline_count();
         let stats = fx.prepare_with_slots(
             device,
             queue,
@@ -326,6 +344,9 @@ impl<S: Settling + 'static> Compositor<S> for Look {
                 }
             },
         );
+        if fx.compiled_pipeline_count() != cache_built {
+            f.note_pipeline_compiled();
+        }
         self.live = f.rt.state.settling(f.rt.clock);
         if let Some(probe) = self.probe.as_mut() {
             probe.end(f.encoder, f.target);

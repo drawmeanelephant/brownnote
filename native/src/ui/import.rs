@@ -228,7 +228,7 @@ pub fn panel(s: &State) -> El {
                     button("import-submit", if busy { "IMPORTING…" } else { "IMPORT TO PAD" })
                         .disabled(busy || controls.path.text.is_empty())
                         .focusable(!busy && !controls.path.text.is_empty())
-                        .on_press_tx(submit),
+                        .on_press(submit),
                 )
                 .child(
                     button("import-cancel", if busy { "CANCEL IMPORT" } else { "CANCEL / CLOSE" })

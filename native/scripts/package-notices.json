@@ -2,9 +2,12 @@
   {
     "repository": "AccessKit/accesskit",
     "revision": "f3026222559c7f5f46d8f25cb7404de68eb149f0",
+    "package_revisions": {
+      "accesskit_consumer-0.39.3": "6d0a5fef47a2b4a4395b8689eb6db9d35874f7f8"
+    },
     "packages": [
       "accesskit-0.25.2",
-      "accesskit_consumer-0.39.2",
+      "accesskit_consumer-0.39.3",
       "accesskit_macos-0.27.2"
     ],
     "notices": {
@@ -109,6 +112,7 @@
       "objc2-core-foundation-0.3.2",
       "objc2-core-graphics-0.3.2",
       "objc2-core-media-0.3.2",
+      "objc2-core-text-0.3.2",
       "objc2-core-video-0.3.2",
       "objc2-io-surface-0.3.2",
       "objc2-metal-0.3.2",

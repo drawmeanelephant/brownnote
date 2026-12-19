@@ -16,7 +16,7 @@ use brownnote_native::{
         theme::{FxLevel, Hex, ThemeId},
     },
 };
-use rune::{Cx, Drag, El, Phase, Tx, col, el, row};
+use rune::{Cx, Drag, El, MotionIntent, Phase, Tx, col, el, row};
 use std::time::Duration;
 
 /// Knob travel: points of vertical drag for the whole range.
@@ -28,10 +28,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         cx.reduced_motion(true);
     }
     let skin = s.skin(cx.is_reduced_motion());
-    let size = cx.layout_size("window");
+    let (w, h) = cx.window_size();
     let wave_w = cx.layout_size("sample-wave").map(|[w, _]| w);
-    let tall = size.is_some_and(|[_, h]| h > 720.0);
-    let wide = size.is_none_or(|[w, _]| w > 1000.0);
+    let tall = h > 720.0;
+    let wide = w > 1000.0;
     let t = skin.theme;
     let p = &t.palette;
     let body = match s.view {
@@ -96,8 +96,8 @@ fn header(s: &State, skin: &Skin) -> El {
                 }),
         )
         .child(
-            button(skin, "panic", "PANIC  /  ESC", Tone::Danger).on_press_tx(
-                |s: &mut State, tx| {
+            button(skin, "panic", "PANIC  /  ESC", Tone::Danger).on_press(
+                |s: &mut State, tx: &mut Tx| {
                     s.panic();
                     tx.wake_after(Duration::from_millis(1));
                 },
@@ -184,6 +184,7 @@ fn screen(s: &State, skin: &Skin, tall: bool, wave_w: Option<f32>) -> El {
                 )
                 .child(
                     styled(spec.label, t.type_.readout, ink)
+                        .motion_intent(MotionIntent::CUT)
                         .key("selected-name")
                         .w_full()
                         .truncate(),
@@ -514,6 +515,7 @@ fn side(s: &State, skin: &Skin) -> El {
                         t.type_.label,
                         p.ink,
                     )
+                    .motion_intent(MotionIntent::CUT)
                     .truncate(),
                 )
                 .child(caption(skin, "APPLIES TO THE NEXT HIT")),

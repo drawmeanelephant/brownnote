@@ -231,11 +231,15 @@ def inventory(metadata, layout):
                 sources.add(source, arcname=key, filter=source_filter)
             require(any(dest.iterdir()) or key == "dispatch-0.2.0",
                     f"No upstream license notice for {key}; review before bundling.")
+            supplement_revision = None
+            if extra:
+                supplement_revision = extra.get("package_revisions", {}).get(
+                    key, extra["revision"])
             entries.append({
                 "package": key, "declared_license": declared,
                 "source": package.get("source"), "repository": package.get("repository"),
                 "authors": package.get("authors", []),
-                "supplement_revision": extra["revision"] if extra else None,
+                "supplement_revision": supplement_revision,
                 "corresponding_source_included": source_included,
                 "notices": sorted(p.name for p in dest.iterdir()),
             })

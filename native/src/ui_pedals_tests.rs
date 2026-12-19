@@ -304,14 +304,17 @@ fn a_voice_keeps_its_sample_across_a_swap_and_its_slot_retires_after_it_ends() {
 fn duplicates_are_disabled_and_a_fifth_stage_cannot_be_added() {
     let mut rt = runtime(Arc::new(Recorder::default()));
     pedals_tab(&mut rt, 0);
-    for name in ["Rat Sketch", "Tape Echo", "Reverb", "Flanger"] {
+    for name in ["Rat Sketch", "Tape Echo", "Reverb"] {
         add(&mut rt, name);
     }
-    assert_eq!(rt.state.pedals.pads[0].chain.stages.len(), 4);
+    assert_eq!(rt.state.pedals.pads[0].chain.stages.len(), 3);
     tap(&mut rt, "pedal-add");
     if rune::popup_menu_supported() {
         assert!(
-            rt.resolve_popup(Some("Reverb")).is_err(),
+            matches!(
+                rt.resolve_popup(Some("Reverb")),
+                Err(rune::PopupMenuError::Disabled(_))
+            ),
             "a duplicate is disabled in the menu"
         );
         rt.resolve_popup(None).unwrap();
@@ -325,6 +328,8 @@ fn duplicates_are_disabled_and_a_fifth_stage_cannot_be_added() {
         tap(&mut rt, "pedal-add");
     }
     flush(&mut rt);
+    assert_eq!(rt.state.pedals.pads[0].chain.stages.len(), 3);
+    add(&mut rt, "Flanger");
     assert_eq!(rt.state.pedals.pads[0].chain.stages.len(), 4);
     let add = rt
         .elements()
