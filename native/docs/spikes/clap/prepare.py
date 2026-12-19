@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent
@@ -59,6 +60,11 @@ def fetch(url, dest, attempts=4, delay=5, timeout=60):
             return
         except (OSError, http.client.HTTPException) as error:
             if attempt + 1 == attempts:
+                if isinstance(error, urllib.error.HTTPError) and error.code == 404:
+                    raise SystemExit(
+                        f"Airwindows dmg unavailable (HTTP 404): {url}. "
+                        "Re-pin the rolling DAWPlugin asset in pin.json explicitly."
+                    ) from None
                 raise
             print(f"download failed ({error}); retrying", file=sys.stderr, flush=True)
             time.sleep(delay * (attempt + 1))
