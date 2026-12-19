@@ -39,6 +39,7 @@ The standalone app loads the five recordings above. Hit **1** for the dry sample
 
 - [[guides/native|Play and record]] on the keyboard or a MIDI controller. Set the tempo, arm a loop and edit a take.
 - [[guides/projects|Save and export]] portable projects, recover unsaved changes or prepare a SoundCraft session.
+- [[guides/plugins|Try a VST3 piano]] with the experimental macOS plugin helper.
 - [[roadmap|Check the roadmap]] for tested platforms, plugin support and hardware work.
 
 ## Two other ways to play

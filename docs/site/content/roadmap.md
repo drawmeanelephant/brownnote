@@ -301,7 +301,9 @@ throughout, rather than waiting for a final packaging milestone.
   bounded helper, and its takes stay playable when the plugin is gone
   (#112, #171).
 
-Full plugin editor hosting, brownnote as a plugin, AAF, OMF, DAWproject,
+The experimental [[guides/plugins|macOS VST3 host]] adds a separate path for live instruments, native editor windows and offline pad effects. Compatibility depends on the plugin and build.
+
+Shipping brownnote as a plugin, AAF, OMF, DAWproject,
 other DAW adapters, mobile, and cloud collaboration are outside the
 initial roadmap.
 

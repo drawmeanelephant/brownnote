@@ -9,7 +9,7 @@ summary: Play a native kit, export a session, or wire the CLI into a NINJAM room
 
 - [[guides/native|Native pads and loops]] walks you through setup, keyboard controls, pedals, MIDI and recording.
 - [[guides/projects|Projects and export]] covers recovery, portable media and opening a session in SoundCraft.
-
+- [[guides/plugins|VST3 instruments and effects]] shows how to try a piano or process a pad on macOS.
 - [[guides/pipeline|The pipeline]]: fart-app renders, brownnote runs the
   pedal, zcn verifies the result or feeds a live room.
 - [[guides/studio|Presets and Studio Sequencer]]: render signature pedal

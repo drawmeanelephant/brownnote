@@ -50,6 +50,8 @@ Use **IMPORT WAV** to replace the selected pad. For GuitarPedal effects, follow 
 
 **MIDI INPUT** lets you connect a controller and learn pad or control mappings. **INSTRUMENT** plays a sampled SF2 preset. **LIVE** hosts a CLAP instrument through a separate helper. The project keeps recorded live audio playable if that plugin later goes missing. For setup details see the [live instrument guide](https://github.com/drawmeanelephant/brownnote/blob/main/native/docs/live-instruments.md).
 
+On macOS, try the experimental [[guides/plugins|VST3 instrument and effect workflow]] to play a piano from a MIDI keyboard or render an effect on a pad.
+
 ## If you hear nothing
 
 Open **AUDIO OUTPUT**. Pick a device, leave its configuration blank for defaults and press **APPLY OUTPUT**. Switching stops active voices. **RETRY REMEMBERED** tries the last selection again. **USE SYSTEM DEFAULT** returns to the system output.
