@@ -1985,6 +1985,7 @@ fn live_instrument_take_exports_its_recorded_audio_and_honest_identity() {
     assert!(detail.contains(&plugin.version));
     assert!(!detail.contains("/machine/fixture.clap"));
     assert!(detail.contains("not editable plugin state"));
+    assert!(detail.contains("No instrument notes accompany this clip"));
     fs::remove_dir_all(base).unwrap();
 }
 

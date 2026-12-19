@@ -34,6 +34,10 @@ The public integration test imports the real library, not a path bootstrap.
   Empty, armed-only, or held-note finish fails atomically and keeps the pass
   locked for retry/cancel. No note ends are fabricated. `cancel(id)` explicitly
   discards tentative capture only, including held notes, and unlocks that pass.
+- For live instruments, `finish_or_retain_audio` asks for a retained clip
+  only when a recording pass has no notes. Successful retention commits a
+  selectable take with an empty note list. Silence or a failure to publish
+  leaves selection and previous takes unchanged.
 - Replace must be chosen anew for each pass. At arm it snapshots all live
   committed takes, including muted ones. Only a successful finish marks those
   still live as `Removal::ReplacedBy(id)`. New overdubs and takes already removed

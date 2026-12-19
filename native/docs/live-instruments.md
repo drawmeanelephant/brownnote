@@ -84,6 +84,17 @@ different plugin identity is refused. The audio must not silently become
 
 ## Retained take audio (D4)
 
+Press **REC** and play the plugin’s own keys or start its built-in demo.
+Stop recording or let the loop finish. If Brownnote received no notes, it
+keeps an audio-only take when either channel peaks above −100 dBFS inside
+the pass. The threshold ignores very low idle noise. It never cuts quiet
+sections from a retained clip. A silent pass or a failed capture leaves
+previous takes intact even in Replace mode.
+
+Audio-only takes support playback, mute, removal and restore. Export
+includes the stereo clip without adding MIDI notes. The source is the
+live instrument output only. Microphone and system audio are excluded.
+
 While a pass records, the app captures every stereo block the worker rendered.
 On commit it trims the capture to the pass window, encodes it as a stereo float
 WAV, publishes it as project media, and records a take entry. Nothing is

@@ -318,8 +318,8 @@ fn a_recorded_take_survives_a_missing_bundle_and_replays_its_audio() {
         &mut s.assets,
         &mut s.output,
         TakeId(9),
-        pass_start,
-        pass_end,
+        pass_start..pass_end,
+        false,
     );
     assert!(s.live.error.is_none(), "{:?}", s.live.error);
     let retained_notice = s.live.notice.clone().unwrap_or_default();
@@ -559,8 +559,8 @@ fn a_take_whose_host_kept_no_capture_reports_the_missing_audio() {
         &mut s.assets,
         &mut s.output,
         TakeId(9),
-        pass_start,
-        pass_end,
+        pass_start..pass_end,
+        false,
     );
     let notice = s.live.notice.clone().expect("the loss is reported");
     assert!(notice.contains("9"), "{notice}");
@@ -606,8 +606,8 @@ fn a_take_finished_without_its_capture_reports_which_capture_was_running() {
         &mut s.assets,
         &mut s.output,
         TakeId(5),
-        1_000_000_000,
-        2_000_000_000,
+        1_000_000_000..2_000_000_000,
+        false,
     );
     let notice = s.live.notice.clone().expect("the loss is reported");
     assert!(notice.contains("Take 5"), "{notice}");
@@ -1091,9 +1091,12 @@ fn vst3_piano_records_reopens_and_replays_without_the_bundle() {
     let stage = s.live.stage_from_document().unwrap();
     assert_eq!(stage.plugin.backend, Backend::Vst3);
     let mut voice = s.live.mount(stage, RATE, 256).unwrap();
-    let start = 5_000_000_000;
     let duration = 4;
-    s.live.begin_capture(TakeId(9), start, start);
+    s.takes
+        .set_loop_bars(brownnote_native::performance::LoopBars::try_from(2).unwrap())
+        .unwrap();
+    s.now = 5.0;
+    transport::record(&mut s);
     let base = s.live.session.as_ref().unwrap().sender.earliest_exact();
     for (index, (key, tick)) in [
         (60, 0),
@@ -1141,14 +1144,10 @@ fn vst3_piano_records_reopens_and_replays_without_the_bundle() {
     if let Some(output) = std::env::var_os("BROWNNOTE_VST3_DEMO") {
         fs::write(output, live_audio::encode(RATE, &samples).unwrap()).unwrap();
     }
-    s.live.finish_capture(
-        s.media.owned.as_ref(),
-        &mut s.assets,
-        &mut s.output,
-        TakeId(9),
-        start,
-        start + u64::from(duration) * 1_000_000_000,
-    );
+    s.now += f64::from(duration);
+    transport::stop(&mut s, "Stopped");
+    let id = s.takes.selected().expect("VST3 audio-only pass");
+    assert!(s.takes.take(id).unwrap().notes().is_empty());
     let saved = s.live.for_save().unwrap().unwrap();
     assert!(saved.state.is_some());
     assert_eq!(saved.takes.len(), 1);
@@ -1180,7 +1179,7 @@ fn vst3_piano_records_reopens_and_replays_without_the_bundle() {
         let doc = reopened.live.document.as_ref().unwrap();
         assert_eq!(doc.plugin, saved.plugin);
         assert_eq!(doc.state, saved.state);
-        let slots = reopened.live.takes[&TakeId(9)];
+        let slots = reopened.live.takes[&id];
         assert!(
             reopened
                 .assets
@@ -1197,4 +1196,79 @@ fn vst3_piano_records_reopens_and_replays_without_the_bundle() {
         reopened.output.advance(0.08);
         assert!(f32::from_bits(reopened.output.meters.peak.load(Relaxed)) > 0.);
     }
+}
+
+#[test]
+fn audio_only_pass_replays_after_reopen_without_a_plugin_or_host_notes() {
+    let Some((helper, fixture)) = env() else {
+        return;
+    };
+    let root = Root::new();
+    let bundle = root.0.join("editor.clap");
+    fs::copy(fixture, &bundle).unwrap();
+    let mut s = state();
+    s.live.set_helper(helper.clone());
+    s.live
+        .adopt(
+            Chosen {
+                info: identify_fixture(&helper, &bundle),
+                path: bundle.clone(),
+            },
+            RATE,
+        )
+        .unwrap();
+    let mut voice = s.live.mount_current(RATE, 256).unwrap();
+
+    // Silence during Replace must leave the earlier take alone.
+    let prior = committed_instrument_take(&mut s);
+    transport::toggle_mode(&mut s);
+    s.now = 0.25;
+    transport::record(&mut s);
+    play_lockstep(&s.live.session.as_ref().unwrap().host, &mut voice, 4800);
+    s.now = 0.35;
+    transport::stop(&mut s, "Stopped");
+    assert_eq!(s.takes.selected(), Some(prior));
+    assert!(s.takes.take(prior).unwrap().removal().is_none());
+    assert!(s.live.takes.is_empty());
+
+    // Drive only the helper, bypassing the transport's MIDI recorder just
+    // like an editor keyboard or an instrument's built-in demo.
+    s.now = 0.5;
+    transport::record(&mut s);
+    let base = s.live.session.as_ref().unwrap().sender.earliest_exact();
+    send(&mut s, &[note(1, base, true), note(1, base + 3000, false)]);
+    play_lockstep(&s.live.session.as_ref().unwrap().host, &mut voice, 4800);
+    s.now = 0.6;
+    transport::stop(&mut s, "Stopped");
+    let id = s.takes.selected().unwrap();
+    assert_ne!(id, prior);
+    assert!(s.takes.take(prior).unwrap().removal().is_some());
+    assert!(s.takes.take(id).unwrap().notes().is_empty());
+    assert!(s.live.takes.contains_key(&id));
+    assert!(transport::status(&s).contains("AUDIO ONLY"));
+    assert!(s.takes.audible_notes().next().is_none());
+
+    s.projects.path = TextEdit::new(root.0.join("project").to_string_lossy());
+    projects::save(&mut s);
+    finish(&mut s);
+    assert!(s.projects.error.is_none(), "{:?}", s.projects.error);
+    fs::remove_file(bundle).unwrap();
+    let mut reopened = state();
+    reopened.live.set_helper(helper);
+    reopened.projects.path = TextEdit::new(&s.projects.path.text);
+    projects::open(&mut reopened);
+    finish(&mut reopened);
+    assert!(
+        reopened.projects.error.is_none(),
+        "{:?}",
+        reopened.projects.error
+    );
+    assert!(reopened.takes.take(id).unwrap().notes().is_empty());
+    assert!(!reopened.live.mounted());
+    reopened.now = 1.0;
+    transport::play(&mut reopened);
+    transport::poll(&mut reopened);
+    reopened.output.advance(0.05);
+    assert!(f32::from_bits(reopened.output.meters.peak.load(Relaxed)) > 0.);
+    assert_eq!(reopened.output.meters.counts(), [0; 16]);
 }

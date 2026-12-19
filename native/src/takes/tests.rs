@@ -603,3 +603,30 @@ fn takes_last_event_id_is_accepted_once_and_exhaustion_keeps_held_notes() {
     assert_eq!(model.take(take).unwrap().notes()[0].on().id, id);
     assert_eq!(audible(&model).len(), 2);
 }
+
+#[test]
+fn audio_only_replace_waits_for_successful_retention() {
+    let mut model = registry();
+    let prior = committed(&mut model, 100);
+    let id = recording(
+        &mut model,
+        PassOptions {
+            mode: PassMode::Replace,
+            ..PassOptions::default()
+        },
+    );
+    assert_eq!(
+        model.finish_or_retain_audio(id, || false),
+        Err(TakesError::EmptyPass(id))
+    );
+    assert_eq!(model.selected(), Some(prior));
+    assert!(model.take(prior).unwrap().removal().is_none());
+    model.finish_or_retain_audio(id, || true).unwrap();
+    assert_eq!(model.selected(), Some(id));
+    assert_eq!(
+        model.take(prior).unwrap().removal(),
+        Some(Removal::ReplacedBy(id))
+    );
+    assert!(model.take(id).unwrap().notes().is_empty());
+    assert!(!model.has_pass());
+}

@@ -276,11 +276,21 @@ impl Takes {
     /// Empty or held-note passes fail without changing prior takes, selection,
     /// the pass, or tempo locks. No synthetic note ends are invented.
     pub fn finish(&mut self, id: TakeId) -> Result<(), TakesError> {
+        self.finish_or_retain_audio(id, || false)
+    }
+
+    /// Only a recording pass without notes needs the fallback. Publish its
+    /// clip before applying Replace so failed or silent captures change nothing.
+    pub fn finish_or_retain_audio(
+        &mut self,
+        id: TakeId,
+        retain_audio: impl FnOnce() -> bool,
+    ) -> Result<(), TakesError> {
         let pass = self.recording_pass(id)?;
         if pass.held_count() != 0 {
             return Err(TakesError::HeldNotes(id));
         }
-        if pass.notes.is_empty() {
+        if pass.notes.is_empty() && !retain_audio() {
             return Err(TakesError::EmptyPass(id));
         }
         self.tempo.finish(id)?;
