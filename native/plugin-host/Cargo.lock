@@ -34,13 +34,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "brownnote-vst3-fixture"
-version = "0.1.0"
-dependencies = [
- "vst3",
-]
-
-[[package]]
 name = "brownnote-vst3-host"
 version = "0.1.0"
 dependencies = [
