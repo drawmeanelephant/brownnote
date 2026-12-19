@@ -32,6 +32,7 @@ cargo run --release --bin brownnote-showcase -- --lab          # each effect alo
 | `--reduced-motion` | Drops ripples and uses Rune's reduced motion. The system setting also applies. |
 | `--lab` | Opens the effect lab. **EFFECT LAB** in the header toggles it. |
 | `--only plastic,glow,ripple,metal,grain,glass` | Draws only these effect kinds, for isolating cost. |
+| `--partial-frames` | Enable the [desktop redraw experiment](#experimental-partial-frames-284). |
 | `--probe` | Logs CPU and GPU frame timings, and in a window, input-to-submit times and pacing, to stderr. |
 | `--samples DIR`, `--no-audio` | As in the main app. |
 
@@ -137,6 +138,73 @@ the renderer and any pending result. Effects introduced by later changes and `Rg
 isolated layers compile on demand. The storm draws its effect slots directly into the window,
 so precompiling a second set would add unused work. Headless `Rgba8Unorm` captures use a
 separate device and never request prewarm. Other platforms keep the frame's cache-aware path.
+
+## Experimental partial frames (#284)
+
+The showcase defaults to full frames with effects. Pass `--partial-frames` to
+let Rune 6365b81 retain pixels in a native window. Remove the flag to revert.
+For a forced full redraw even with the flag or without effects, restart with
+`RUNE_WHOLE_FRAMES=1`. The shipping instrument does not install this compositor.
+
+Rune compares painted instances, including the old and new bounds of a moved
+or removed control. It clips expanded quads to the window, groups them into
+damage rectangles and redraws intersecting content in painter order. That
+includes unchanged translucent foregrounds over a changed background.
+Reordering or many changes can require a union, and damage over 60% of the
+target, a resize, a clear change or a fresh swap chain can force a whole frame.
+A retained desktop frame still has to reach the drawable. Windows Present1
+and supported Wayland Vulkan surfaces can also present dirty rectangles.
+Do not infer partial presentation on macOS. Transparent windows, unsupported
+adapters and headless snapshots can draw whole frames.
+
+There is one hook, in `look/fx.rs`. Plastic, metal, ripple, glow and static
+grain depend on slot data and geometry. Glow declares 4.5 times its spread as
+bleed. Grain uses window coordinates even when it covers the whole panel.
+Rune sets the pass-local `EffectSite::scissor` before calling the draw hook.
+`draw_layer_in` shifts the viewport for an isolated layer and leaves that
+scissor intact. The glass lens samples surrounding pixels. Its backdrop
+phase blurs a full source and we withhold `effects_unchanged` for the entire
+frame and the first local frame afterwards. Apply the same rule to any new
+nonlocal filter. Reduced-motion changes, a new device key and GPU release
+invalidate reuse. The two timestamp passes load and store without clearing.
+The flag changes no input handler, audio callback or animation scheduling.
+
+To compare actual desktop pixels, run from `native/` on an unlocked display.
+
+```sh
+cargo build --release --bin brownnote-showcase --example damage_pixels
+python3 tests/check_damage.py
+python3 scripts/showcase_damage.py
+```
+
+The fixture moves a bright control through the glow and under a translucent
+panel, clears it, then repeats with glass. Static grain covers both sequences.
+The comparison requires byte-identical RGBA readbacks for the default,
+opt-in and forced-whole paths. It checks that the control actually moved and
+cleared and that Rune reported nonempty damage in the opt-in run.
+
+On Apple M4, macOS 27.4, 1120×800 at 2×, the 14 frames matched in all
+three modes. The desktop timing script alternates three fresh release
+windows per mode, Bunker full with virtual audio. Values are medians of
+each run's first 120 frames, including launch. CPU covers update and encode.
+GPU covers the bracketed passes (38–39 timestamp samples per run). The
+scenes use the same timed cues, so display pacing can change which hits
+land inside the sample. These are mode comparisons including whole-frame
+fallbacks. The pixel test measures damage separately.
+
+| Scene | Mode | CPU p50 / p95 (ms) | GPU p50 / p95 (ms) |
+|---|---|---|---|
+| Performance | Full | 1.121 / 1.397 | 5.291 / 6.769 |
+| Performance | Partial | 1.118 / 1.561 | 4.952 / 6.401 |
+| Storm | Full | 1.274 / 1.472 | 6.889 / 12.568 |
+| Storm | Partial | 1.091 / 1.335 | 7.671 / 12.690 |
+
+Keep the switch opt-in. The lighter scene saved 0.34 ms at GPU p50 in this
+run, while the storm cost 0.78 ms more. Earlier runs under test load varied
+in direction. The measurements cover pad hits, overlapping ripples and meter
+updates. They do not isolate playheads or individual knob drags. The motion
+gate, keyboard, pointer, audio and layout tests passed. Fresh scene, tier
+and minimum-size sheets showed no visible clipping across the three looks.
 
 ## Measurements
 
