@@ -28,7 +28,9 @@ const KIND_NOTE_ON: u8 = 0;
 const KIND_NOTE_OFF: u8 = 1;
 const KIND_PARAM: u8 = 2;
 
-enum Message {
+pub enum Message {
+    Editor,
+    Query,
     Open(Open, Option<Vec<u8>>),
     Process {
         frames: u32,
@@ -85,7 +87,7 @@ fn decode_event(bytes: &[u8]) -> io::Result<InputEvent> {
     })
 }
 
-fn read(input: &mut impl Read) -> io::Result<Option<Message>> {
+pub fn read(input: &mut impl Read) -> io::Result<Option<Message>> {
     let mut tag = [0];
     if input.read(&mut tag)? == 0 {
         return Ok(None);
@@ -130,13 +132,15 @@ fn read(input: &mut impl Read) -> io::Result<Option<Message>> {
             }
             Message::Process { frames, events }
         }
+        b'Q' if payload.is_empty() => Message::Query,
+        b'G' if payload.is_empty() => Message::Editor,
         b'S' => Message::SaveState,
         b'E' => Message::End,
         other => return Err(invalid(format!("unknown message tag {other:#04x}"))),
     }))
 }
 
-fn frame(out: &mut impl Write, tag: u8, payload: &[u8]) -> io::Result<()> {
+pub fn frame(out: &mut impl Write, tag: u8, payload: &[u8]) -> io::Result<()> {
     let len = u32::try_from(payload.len())
         .ok()
         .filter(|len| *len <= MAX_MESSAGE)
@@ -147,7 +151,7 @@ fn frame(out: &mut impl Write, tag: u8, payload: &[u8]) -> io::Result<()> {
     out.flush()
 }
 
-fn write_block(
+pub fn write_block(
     out: &mut impl Write,
     frames: u32,
     samples: &[f32],
@@ -168,7 +172,7 @@ fn write_block(
     frame(out, b'L', &payload)
 }
 
-fn write_state(out: &mut impl Write, tag: u8, state: Option<&[u8]>) -> io::Result<()> {
+pub fn write_state(out: &mut impl Write, tag: u8, state: Option<&[u8]>) -> io::Result<()> {
     let mut payload = vec![u8::from(state.is_some())];
     payload.extend_from_slice(state.unwrap_or_default());
     frame(out, tag, &payload)
@@ -443,7 +447,7 @@ pub fn serve(input: impl Read, output: impl Write) -> u8 {
             }
             // The worker went away; nothing is waiting for a reply.
             Ok(None) => return 0,
-            Ok(Some(Message::Open(..))) => {
+            Ok(Some(Message::Open(..) | Message::Editor | Message::Query)) => {
                 eprintln!("brownnote-clap-live: unexpected second open");
                 return 2;
             }

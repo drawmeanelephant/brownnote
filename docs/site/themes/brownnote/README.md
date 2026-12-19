@@ -18,3 +18,12 @@ mouse to scroll narrow examples.
 Wide reference tables receive a keyboard focus stop for horizontal scrolling.
 Keep skip links, keyboard focus, narrow stacking, reduced-motion and print
 behavior when changing the theme.
+
+## Listening controls
+
+The cover links directly to the original five WAV files so keyboard and
+pointer users can listen without JavaScript. Inline playback also accepts
+the native kit shortcuts while a pad has focus. The players stay idle until
+the listener activates one. The clips under `content/index.assets/` mirror
+the corresponding `recordings/` files. The build checks their published bytes
+and the adjacent MIT notice against the repository originals.

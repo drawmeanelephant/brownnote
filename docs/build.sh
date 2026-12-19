@@ -62,4 +62,10 @@ cp -R "$SITE/dist/_boris/proof" "$EVIDENCE/proof"
 bash "$SOURCE/scripts/prepare-github-pages-artifact.sh" \
   "$SITE/dist" "$PUBLIC" "$SITE/dist/_boris/proof/artifacts.json" \
   public "$EVIDENCE/public-artifact-verification.json"
+# The manual plays the same five takes as the native kit. Verify the
+# public artifact includes those exact bytes and their permission notice.
+for sample in dry fuzz delay chorus chain; do
+  cmp "$ROOT/recordings/fart_$sample.wav" "$PUBLIC/index.assets/fart_$sample.wav"
+done
+cmp "$ROOT/LICENSE" "$PUBLIC/index.assets/LICENSE.txt"
 printf 'Boris pin: %s\nPublic artifact: %s\nEvidence: %s\n' "$PIN" "$PUBLIC" "$EVIDENCE"

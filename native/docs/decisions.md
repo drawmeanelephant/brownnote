@@ -130,6 +130,68 @@ An entry marked **Revisit** names the evidence that should reopen it.
   project format change: one contract, checked when recording, saving and
   opening.
 
+### VST3 hosting
+
+[VST3 hosting](vst3-hosting.md) carries the diagrams, protocol tables and
+measurements. These are the decisions behind it.
+
+- **D23. VST3 bindings.** Host VST3 through the `vst3` crate (`=0.3.0`), Rust
+  bindings generated from Steinberg's interface headers. It is MIT OR
+  Apache-2.0 and depends on one crate, `com-scrape-types` (`=0.1.1`). It is a
+  dependency of the plugin-host workspace only: the app crate keeps denying
+  `unsafe` and gains no VST3 dependency. Steinberg's SDK has been MIT since
+  2026, but no SDK source is vendored or compiled, and JUCE is not
+  introduced. **Revisit** only if the crate stops tracking the SDK.
+- **D24. One helper binary, three roles.** `brownnote-vst3` takes `scan`,
+  `live` or `offline` and hosts at most one plugin instance per process. It
+  is its own package (`native/plugin-host/vst3-host`), so the CLAP and LADSPA
+  helpers' build graph does not change. The app never loads plugin code and
+  the audio callback is untouched. The scanner reads the factory and creates
+  no instance, so a broken plugin cannot take the app down and a hanging one
+  costs only its timeout.
+- **D25. The main thread owns the plugin.** In the `live` and `offline`
+  roles the main thread creates the factory and makes every call except
+  `process()`, and it drives the AppKit event loop (pumping it between
+  requests rather than calling `[NSApp run]`). The protocol thread that
+  reads stdin calls `process()` and hands main-thread work over a bounded
+  mpsc request/reply channel. That is the VST3 thread contract, and it is
+  what JUCE's wrapper relies on on macOS: it creates its message manager on
+  the thread that calls `GetPluginFactory` and services it from the main run
+  loop. (JUCE's `IRunLoop` bridging exists only on Linux.)
+- **D26. Protocols.** A live VST3 instrument keeps the live protocol's
+  framing, session and version 1, as `backend: "vst3"`. The VST3 helper
+  answers two extra frames on top of version 1 — `Q` (parameter snapshot)
+  and `G` (editor open) — which the CLAP helper rejects; the CLAP helper's
+  byte stream is unchanged. Parameter edits are applied by the helper's
+  main thread. A VST3 effect uses the offline protocol unchanged. Scanning
+  is a new one-request JSON protocol.
+- **D27. VST3 identity.** `backend` is `vst3`; the ID is the class ID as 32
+  uppercase hex digits; the artifact is the SHA-256 of the bundle's Mach-O;
+  `abi` is `vst3` (the scan output reports the declared SDK version
+  separately, but identity does not include it); `version` is the
+  class version. The bundle path stays a machine hint. The project document
+  accepts `vst3` beside `clap`; LADSPA instruments remain unsupported.
+- **D28. VST3 state.** One opaque, bounded blob that frames the component
+  state and then the controller state behind a magic and a version. The
+  component is restored first. An unknown version is refused whole, never
+  partly applied. A missing plugin leaves its identity in the project and its
+  retained takes play (D8, D4, unchanged).
+- **D29. Editor.** The plugin's own editor opens in a window owned by the
+  helper process, attached to that window's content view. Process isolation
+  is kept: a broken editor ends the helper and never the app.
+- **D30. MIDI.** Notes are always VST3 events. Sustain stays applied by the
+  host, as for CLAP, so it works with every plugin and no note can stick.
+  Pitch bend, modulation and other controllers are not forwarded yet: the
+  helper sends note events only and does not consult `IMidiMapping`.
+- **D31. Effects.** A VST3 audio effect runs through the existing offline
+  renderer first, beside CLAP and LADSPA pad stages. Live VST3 effect
+  processing is not part of this change.
+- **D32. Scan results.** Scan results and failures live in memory for the
+  browser session: a broken plugin surfaces in the browser's error list and
+  is retried on the next scan. A persistent machine-local cache (keyed by
+  path, size, modification time and artifact hash, failures included) is
+  future work, not part of this change.
+
 ## How lanes plug into the app
 
 - A feature's UI goes in its own `native/src/ui/<feature>.rs`, following

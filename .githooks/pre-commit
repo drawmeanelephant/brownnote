@@ -25,13 +25,13 @@ fi
 
 rs_files=$(printf '%s\n' "$staged" | grep -E '\.rs$' || true)
 if [ -n "$rs_files" ] && command -v cargo >/dev/null 2>&1; then
-	manifest=""
 	if printf '%s\n' "$rs_files" | grep -q '^native/plugin-host/'; then
-		manifest="native/plugin-host/Cargo.toml"
+		# A virtual workspace manifest has no package of its own; without
+		# --all, cargo fmt fails with "Failed to find targets".
+		cargo fmt --all --manifest-path native/plugin-host/Cargo.toml -- --check || status=1
 	else
-		manifest="native/Cargo.toml"
+		cargo fmt --manifest-path native/Cargo.toml -- --check || status=1
 	fi
-	cargo fmt --manifest-path "$manifest" -- --check || status=1
 fi
 
 # 2. ShellCheck on changed shell scripts.

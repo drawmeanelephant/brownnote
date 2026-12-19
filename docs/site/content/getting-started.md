@@ -1,5 +1,5 @@
 ---
-title: Start here
+title: CLI setup
 parent: index
 status: published
 summary: Build the bench, build brownnote, and fuzz your first fart.
@@ -7,8 +7,9 @@ summary: Build the bench, build brownnote, and fuzz your first fart.
 
 # Make your first processed noise
 
-brownnote is plumbing: the GuitarPedal test bench does the actual sound.
-Getting to a fuzzed fart takes two clones and two makes.
+For the standalone app, start with [[guides/native|native pads and loops]].
+For command-line processing, studio renders or native pedal chains, build the
+GuitarPedal bench and the brownnote CLI below.
 
 ## 1. Get the sources
 
@@ -20,7 +21,7 @@ git clone https://github.com/torvalds/GuitarPedal.git vendor/GuitarPedal
 
 You need a C compiler, GNU make, and Git on macOS or Linux. No other
 dependencies, no package manager. The CLI does not build on native Windows;
-the native pad app is the Windows path.
+the native app has been tested on Apple silicon Macs.
 
 ## 2. Build the bench, then brownnote
 

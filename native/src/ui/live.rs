@@ -1,4 +1,4 @@
-//! The live CLAP instrument in the app (#112): the machine helper setting,
+//! The live CLAP or VST3 instrument in the app (#112): the machine helper setting,
 //! one mounted session, project recall, retained take audio and the panel.
 //!
 //! Everything here runs on the UI thread. Starting and stopping the helper
@@ -22,13 +22,13 @@ use brownnote_native::{
     output::Output,
     paths::Resolver,
     pedals::offline::protocol::PluginInfo,
-    pedals::offline::{HelperCommand, Stage},
+    pedals::offline::{Backend, HelperCommand, Param, Stage},
     performance::{Channel, EventId, Note, NoteOn, Pitch, TakeId, Velocity},
     plugins::{
         helper,
         live::{
             LiveAction, LiveConfig, LiveError, LiveEvent, LiveHost, LiveSender, LiveState,
-            LiveStatus, LiveVoice, SendOutcome, identify,
+            LiveStatus, LiveVoice, SendOutcome, identify, instrument_backend,
         },
     },
     project::{
@@ -39,6 +39,7 @@ use brownnote_native::{
 use rune::{El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, row, text_input};
 use std::{collections::BTreeMap, path::PathBuf, sync::mpsc, time::Duration};
 
+mod browser;
 #[cfg(test)]
 #[path = "live/tests.rs"]
 mod tests;
@@ -69,6 +70,13 @@ struct Capture {
 #[derive(Default)]
 pub struct Live {
     pub visible: bool,
+    browser: browser::Browser,
+    pub(super) prior_editor_edits: u64,
+    editor: Option<mpsc::Receiver<Result<(), LiveError>>>,
+    query: Option<mpsc::Receiver<Result<Vec<Param>, LiveError>>>,
+    synced: Option<std::time::Instant>,
+    param_index: usize,
+    values: BTreeMap<u32, f64>,
     pub path: TextEdit,
     pub plugin_id: TextEdit,
     /// The project's saved live instrument and every retained take clip.
@@ -164,12 +172,20 @@ impl Live {
     }
 
     pub fn wants_wake(&self) -> bool {
-        self.loading.is_some()
+        self.loading.is_some() || self.browser.scanning() || self.editor.is_some()
     }
 
     #[cfg(test)]
     pub fn status(&self) -> Option<LiveStatus> {
         self.session.as_ref().map(|session| session.host.status())
+    }
+
+    pub(super) fn editor_revision(&self) -> u64 {
+        self.prior_editor_edits
+            + self
+                .session
+                .as_ref()
+                .map_or(0, |s| s.host.editor_revision())
     }
 
     /// The project record to save, with the host's current opaque state and
@@ -198,6 +214,7 @@ impl Live {
         if let Some(session) = self.session.take()
             && let Ok(stage) = session.host.save_state()
         {
+            self.prior_editor_edits += session.host.editor_revision();
             let previous = self.document.take();
             let enabled = previous.as_ref().is_none_or(|doc| doc.enabled);
             let mut document = LiveInstrumentDocument::from_stage(
@@ -241,8 +258,16 @@ impl Live {
         self.start(document.to_stage(location), rate, buffer_frames)
     }
 
+    fn command_for(&mut self, backend: Backend) -> Result<HelperCommand, String> {
+        if backend == Backend::Vst3 {
+            helper::vst3("live")
+        } else {
+            self.helper_command()
+        }
+    }
+
     fn start(&mut self, stage: Stage, rate: u32, buffer_frames: u32) -> Option<LiveVoice> {
-        let helper = match self.helper_command() {
+        let helper = match self.command_for(stage.plugin.backend) {
             Ok(helper) => helper,
             Err(error) => {
                 self.disabled_reason = Some(error.clone());
@@ -250,6 +275,11 @@ impl Live {
                 return None;
             }
         };
+        self.editor = None;
+        self.query = None;
+        self.synced = None;
+        self.param_index = 0;
+        self.values = stage.params.iter().map(|p| (p.id, p.value)).collect();
         let config = LiveConfig::for_device(helper, rate, buffer_frames);
         match LiveHost::start(stage, config) {
             Ok((host, sender, voice)) => {
@@ -296,6 +326,9 @@ impl Live {
             drop(session);
         }
         self.status = None;
+        self.editor = None;
+        self.query = None;
+        self.synced = None;
         if let Some(capture) = self.capture.take() {
             // Keep the fact for the commit: the pass still ends, and its take
             // must say the live audio was not retained.
@@ -322,11 +355,14 @@ impl Live {
             self.error = Some("Enter the absolute bundle path recorded for the plugin.".into());
             return;
         }
-        if id.is_empty() || id.len() > 512 || id.chars().any(char::is_control) {
+        if (id.is_empty() && instrument_backend(&path) != Backend::Vst3)
+            || id.len() > 512
+            || id.chars().any(char::is_control)
+        {
             self.error = Some("Enter the plugin ID reported by the bundle.".into());
             return;
         }
-        let helper = match self.helper_command() {
+        let helper = match self.command_for(instrument_backend(&path)) {
             Ok(helper) => helper,
             Err(error) => {
                 self.error = Some(error);
@@ -374,6 +410,10 @@ impl Live {
         let mut document = LiveInstrumentDocument::from_stage(&endpoint, info.name.clone(), true);
         if let Some(previous) = &self.document {
             document.takes = previous.takes.clone();
+            if previous.plugin == document.plugin {
+                document.state = previous.state.clone();
+                document.params = previous.params.clone();
+            }
         }
         self.path = TextEdit::new(path.to_string_lossy());
         self.plugin_id = TextEdit::new(document.plugin.id.clone());
@@ -744,8 +784,43 @@ impl Live {
         self.error = None;
     }
 
-    /// Refreshes the observable status. Returns whether what the view shows
-    /// changed; a disabled instrument keeps the fault text visible.
+    pub fn tracks_controller(&self) -> bool {
+        self.visible && self.has_vst3_session()
+    }
+
+    pub(super) fn has_vst3_session(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| {
+            s.host.info().plugin.backend == Backend::Vst3
+                && s.host.status().state == LiveState::Running
+        })
+    }
+
+    fn poll_controller(&mut self) -> bool {
+        if let Some(rx) = &self.query {
+            let result = rx.try_recv();
+            if matches!(result, Err(mpsc::TryRecvError::Empty)) {
+                return false;
+            }
+            self.query = None;
+            if let Ok(Ok(values)) = result {
+                let values = values.into_iter().map(|p| (p.id, p.value)).collect();
+                if self.values != values {
+                    self.values = values;
+                    return true;
+                }
+            }
+        } else if self.tracks_controller()
+            && self
+                .synced
+                .is_none_or(|time| time.elapsed() >= Duration::from_millis(300))
+            && let Some(session) = &self.session
+        {
+            self.query = session.host.parameters().ok();
+            self.synced = Some(std::time::Instant::now());
+        }
+        false
+    }
+
     fn poll_status(&mut self) -> bool {
         let mut changed = false;
         let status = self.session.as_ref().map(|session| session.host.status());
@@ -830,7 +905,21 @@ fn frame_at(anchor_app: u64, anchor_frame: u64, rate: u32, app: u64) -> u64 {
 /// Dispatch helpers called by the MIDI input sink (the existing input path),
 /// so there is exactly one scheduler: the backend's [`LiveSender`].
 pub fn poll(s: &mut State) -> bool {
-    let mut changed = s.live.poll_status();
+    let mut changed = s.live.poll_status() | s.live.browser.poll() | s.live.poll_controller();
+    if let Some(rx) = &s.live.editor {
+        match rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => (),
+            result => {
+                s.live.error = match result {
+                    Ok(Ok(())) => None,
+                    Ok(Err(e)) => Some(e.to_string()),
+                    Err(_) => Some("Editor helper stopped".into()),
+                };
+                s.live.editor = None;
+                changed = true;
+            }
+        }
+    }
     if let Some(result) = s.live.take_chosen() {
         let rate = s
             .output
@@ -943,24 +1032,27 @@ pub fn header(s: &State) -> El {
     )
     .role("switch")
     .checked(s.live.visible)
-    .help("One live CLAP instrument recalled by the project")
+    .help("One live CLAP or VST3 instrument recalled by the project")
     .on_press(|s: &mut State| s.live.visible = !s.live.visible)
 }
 
 pub fn panel(s: &State) -> El {
+    if s.live.browser.visible() {
+        return browser::panel(s);
+    }
     let live = &s.live;
     let busy = live.busy();
     let status = live.status_line();
     let mut body = col()
         .key("live-panel")
         .role("group")
-        .label("Live CLAP instrument")
+        .label("Live CLAP or VST3 instrument")
         .grow(1.0)
         .min_h(0.0)
         .gap(8.0)
         .padding(12.0)
         .fill(ink("#101b16"))
-        .child(caption("LIVE CLAP INSTRUMENT · ONE PINNED BUNDLE · PROJECT IDENTITY"))
+        .child(caption("LIVE INSTRUMENT · CLAP / VST3"))
         .child(
             caption(&status)
                 .key("live-status")
@@ -1005,6 +1097,7 @@ pub fn panel(s: &State) -> El {
         .child(
             row()
                 .gap(8.0)
+                .child(button("live-scan","SCAN VST3").disabled(busy).on_press(browser::start))
                 .child(
                     button("live-choose", if busy { "READING…" } else { "CHOOSE PLUGIN" })
                         .disabled(busy)
@@ -1016,7 +1109,53 @@ pub fn panel(s: &State) -> El {
                         .on_press(clear),
                 ),
         )
-        .child(caption("The path is a machine hint; backend, plugin ID, artifact hash, ABI and version are identity. A take the live instrument played into keeps its captured stereo audio as project media, so it still plays after the plugin is removed. Installed-plugin discovery is not part of this first scope.").wrap());
+        .child(caption("Scan installed VST3s or enter a bundle path. Leave the ID blank for the first VST3 instrument. CLAP needs an ID.").wrap());
+    if let Some(session) = &live.session {
+        let info = session.host.info();
+        let mut controls = row().gap(6.).center_y();
+        if info.plugin.backend == Backend::Vst3 {
+            controls = controls.child(
+                button("live-editor", "OPEN EDITOR")
+                    .disabled(live.editor.is_some())
+                    .on_press(open_editor),
+            );
+        }
+        if let Some(param) = info.params.get(live.param_index) {
+            let value = live.values.get(&param.id).copied().unwrap_or(param.default);
+            let count = info.params.len();
+            controls = controls
+                .child(
+                    button("live-param-prev", "‹")
+                        .label("Previous parameter")
+                        .on_press(move |s: &mut State| {
+                            s.live.param_index = (s.live.param_index + count - 1) % count
+                        }),
+                )
+                .child(
+                    caption(format!("{}   {:.3}", param.name, value))
+                        .grow(1.)
+                        .truncate(),
+                )
+                .child(
+                    button("live-param-next", "›")
+                        .label("Next parameter")
+                        .on_press(move |s: &mut State| {
+                            s.live.param_index = (s.live.param_index + 1) % count
+                        }),
+                )
+                .child(
+                    button("live-param-less", "−")
+                        .label("Decrease parameter")
+                        .on_press(|s: &mut State| step_param(s, -1.)),
+                )
+                .child(
+                    button("live-param-more", "+")
+                        .label("Increase parameter")
+                        .on_press(|s: &mut State| step_param(s, 1.)),
+                );
+        }
+        body = body.child(controls);
+    }
     if let Some(notice) = &live.notice {
         body = body.child(caption(notice).key("live-notice").role("status").wrap());
     }
@@ -1031,4 +1170,42 @@ pub fn panel(s: &State) -> El {
         );
     }
     body
+}
+
+fn open_editor(s: &mut State) {
+    if let Some(session) = &s.live.session {
+        match session.host.open_editor() {
+            Ok(rx) => s.live.editor = Some(rx),
+            Err(e) => s.live.error = Some(e.to_string()),
+        }
+    }
+}
+
+fn step_param(s: &mut State, direction: f64) {
+    let live = &mut s.live;
+    let Some(p) = live
+        .session
+        .as_ref()
+        .and_then(|session| session.host.info().params.get(live.param_index))
+    else {
+        return;
+    };
+    if !p.min.is_finite() || !p.max.is_finite() || p.max <= p.min {
+        return;
+    }
+    let id = p.id;
+    let step = if p.stepped {
+        1.0
+    } else {
+        (p.max - p.min) / 100.
+    };
+    let value =
+        (live.values.get(&id).copied().unwrap_or(p.default) + direction * step).clamp(p.min, p.max);
+    if value.is_finite()
+        && live.send(LiveAction::Param { id, value }) == Some(SendOutcome::Accepted)
+    {
+        live.query = None;
+        live.synced = Some(std::time::Instant::now());
+        live.values.insert(id, value);
+    }
 }

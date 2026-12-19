@@ -1,4 +1,4 @@
-//! The project's one live CLAP instrument (D8, D4).
+//! The project's one live instrument (D8, D4).
 //!
 //! Identity is the stable plugin tuple the helper reported: backend, plugin
 //! ID, artifact SHA-256, ABI and version. The machine path is only a hint for
@@ -74,7 +74,7 @@ pub struct LiveInstrumentDocument {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LiveDocumentError {
     UnsupportedVersion(u32),
-    NotClap(Backend),
+    UnsupportedBackend(Backend),
     InvalidIdentity,
     InvalidName,
     InvalidHint,
@@ -169,8 +169,8 @@ impl LiveInstrumentDocument {
         if self.version != FORMAT_VERSION {
             return Err(LiveDocumentError::UnsupportedVersion(self.version));
         }
-        if self.plugin.backend != Backend::Clap {
-            return Err(LiveDocumentError::NotClap(self.plugin.backend));
+        if !matches!(self.plugin.backend, Backend::Clap | Backend::Vst3) {
+            return Err(LiveDocumentError::UnsupportedBackend(self.plugin.backend));
         }
         for text in [
             self.plugin.id.as_str(),
@@ -334,7 +334,7 @@ mod tests {
         non_clap.plugin.backend = Backend::Ladspa;
         assert_eq!(
             non_clap.validate(),
-            Err(LiveDocumentError::NotClap(Backend::Ladspa))
+            Err(LiveDocumentError::UnsupportedBackend(Backend::Ladspa))
         );
 
         let mut huge = document();

@@ -1053,3 +1053,148 @@ fn the_panel_shows_the_instrument_status_and_clears_it() {
         "clearing leaves no path to reuse silently"
     );
 }
+
+#[test]
+fn vst3_projects_preserve_their_backend_and_state_when_relinked() {
+    let mut doc = instrument_record();
+    doc.plugin.backend = Backend::Vst3;
+    doc.state = Some(brownnote_native::project::plugin::StateBytes(
+        vec![1, 2, 3].into(),
+    ));
+    doc.validate().unwrap();
+    let stage = doc.to_stage("/missing/Piano.vst3".into());
+    assert_eq!(stage.plugin.backend.as_str(), "vst3");
+    assert_eq!(stage.state.as_deref(), Some(&[1, 2, 3][..]));
+    assert_eq!(instrument_backend(&stage.location), Backend::Vst3);
+    assert_eq!(instrument_backend(Path::new("/x.clap")), Backend::Clap);
+}
+
+/// Run with an explicit local piano. No third-party binary is bundled.
+#[cfg(target_os = "macos")]
+#[test]
+fn vst3_piano_records_reopens_and_replays_without_the_bundle() {
+    let Some(path) = std::env::var_os("BROWNNOTE_VST3_PIANO") else {
+        eprintln!("SKIP: set BROWNNOTE_VST3_PIANO to a local VST3 piano");
+        return;
+    };
+    let root = Root::new();
+    let bundle = root.0.join("Piano.vst3");
+    std::os::unix::fs::symlink(fs::canonicalize(path).unwrap(), &bundle).unwrap();
+    let classes = brownnote_native::plugins::catalog::scan(&bundle).unwrap();
+    let piano = classes.iter().find(|c| c.kind == "instrument").unwrap();
+    let mut s = state();
+    s.live.path = TextEdit::new(bundle.to_string_lossy());
+    s.live.plugin_id = TextEdit::new(piano.id.clone());
+    choose(&mut s);
+    finish(&mut s);
+    assert!(s.live.mounted(), "{:?}", s.live.error);
+    let stage = s.live.stage_from_document().unwrap();
+    assert_eq!(stage.plugin.backend, Backend::Vst3);
+    let mut voice = s.live.mount(stage, RATE, 256).unwrap();
+    let start = 5_000_000_000;
+    let duration = 4;
+    s.live.begin_capture(TakeId(9), start, start);
+    let base = s.live.session.as_ref().unwrap().sender.earliest_exact();
+    for (index, (key, tick)) in [
+        (60, 0),
+        (64, 1),
+        (67, 2),
+        (71, 3),
+        (72, 4),
+        (67, 6),
+        (60, 8),
+        (63, 8),
+        (67, 8),
+        (70, 8),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = base + tick * 12000;
+        let mut on = note(index as u64, at, true);
+        if let LiveAction::NoteOn {
+            pitch, velocity, ..
+        } = &mut on.action
+        {
+            *pitch = Pitch::try_from(key as u8).unwrap();
+            *velocity = Velocity::try_from(60 + index as u8 * 6).unwrap();
+        }
+        send(
+            &mut s,
+            &[
+                on,
+                note(
+                    index as u64,
+                    at + if tick == 8 { 38000 } else { 10500 },
+                    false,
+                ),
+            ],
+        );
+    }
+    let host = &s.live.session.as_ref().unwrap().host;
+    let samples = play_lockstep(host, &mut voice, (RATE * duration) as usize);
+    let peak = samples.iter().map(|n| n.abs()).fold(0f32, f32::max);
+    assert!(samples.iter().all(|x| x.is_finite()) && peak > 0.001);
+    assert_eq!(host.status().voices, 0);
+    assert_eq!(host.status().counters.underrun_frames, 0);
+    eprintln!("{} stereo peak {peak}; {:?}", piano.name, host.status());
+    if let Some(output) = std::env::var_os("BROWNNOTE_VST3_DEMO") {
+        fs::write(output, live_audio::encode(RATE, &samples).unwrap()).unwrap();
+    }
+    s.live.finish_capture(
+        s.media.owned.as_ref(),
+        &mut s.assets,
+        &mut s.output,
+        TakeId(9),
+        start,
+        start + u64::from(duration) * 1_000_000_000,
+    );
+    let saved = s.live.for_save().unwrap().unwrap();
+    assert!(saved.state.is_some());
+    assert_eq!(saved.takes.len(), 1);
+    let project = root.0.join("project");
+    s.projects.path = TextEdit::new(project.to_string_lossy());
+    projects::save(&mut s);
+    finish(&mut s);
+    assert!(s.projects.error.is_none(), "{:?}", s.projects.error);
+    drop(s);
+    for missing in [false, true] {
+        if missing {
+            fs::remove_file(&bundle).unwrap();
+        }
+        let mut reopened = state();
+        reopened.projects.path = TextEdit::new(project.to_string_lossy());
+        projects::open(&mut reopened);
+        finish(&mut reopened);
+        assert!(
+            reopened.projects.error.is_none(),
+            "{:?}",
+            reopened.projects.error
+        );
+        assert_eq!(
+            reopened.live.mounted(),
+            !missing,
+            "{:?}",
+            reopened.live.error
+        );
+        let doc = reopened.live.document.as_ref().unwrap();
+        assert_eq!(doc.plugin, saved.plugin);
+        assert_eq!(doc.state, saved.state);
+        let slots = reopened.live.takes[&TakeId(9)];
+        assert!(
+            reopened
+                .assets
+                .slots()
+                .get(slots.left)
+                .unwrap()
+                .data
+                .iter()
+                .any(|s| s.abs() > 0.001)
+        );
+        reopened.now = 1.;
+        transport::play(&mut reopened);
+        transport::poll(&mut reopened);
+        reopened.output.advance(0.08);
+        assert!(f32::from_bits(reopened.output.meters.peak.load(Relaxed)) > 0.);
+    }
+}
