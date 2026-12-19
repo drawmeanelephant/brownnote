@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Serious documentation for an unserious signal chain. Pipe fart-app through a real guitar pedal and into a NINJAM room.">
+  <meta name="description" content="Play the native kit, record loops, export projects and process WAVs with GuitarPedal.">
   <title>{{title}} · brownnote</title>
   <link rel="stylesheet" href="{{asset-url assets/css/brownnote.css}}">
   {{head}}
@@ -14,7 +14,7 @@
 <header class="site-brand">
 <span class="site-brand__stamp" aria-hidden="true">BRWN.</span>
 <span class="site-brand__name">brownnote</span>
-<span class="site-brand__tagline">An unserious signal chain.<br>A proper field manual.</span>
+<span class="site-brand__tagline">Pads, pedals &amp; projects<br>Field manual</span>
 <a class="repo-link" href="https://github.com/drawmeanelephant/brownnote">Source &amp; issues ↗</a>
 </header>
 <section class="site-search" data-boris-search-ui aria-labelledby="site-search-label">
@@ -25,7 +25,7 @@
 <button type="submit" disabled>Search</button>
 </div>
 </form>
-<p class="site-search__status" data-boris-search-status role="status" aria-live="polite">Search needs JavaScript; use the documentation menu below.</p>
+<p class="site-search__status" data-boris-search-status role="status" aria-live="polite">Use the menu below when JavaScript is off.</p>
 <ol class="site-search__results" data-boris-search-results aria-label="Search results"></ol>
 </section>
 <details class="site-menu" open>
@@ -47,9 +47,54 @@
   "use strict";
   // Wide reference tables must be reachable for keyboard scrolling.
   document.querySelectorAll("main table").forEach(table => { table.tabIndex = 0; });
-  if (window.matchMedia("(max-width: 47.99rem)").matches) {
-    const menu = document.querySelector(".site-menu");
-    if (menu) menu.open = false;
+  const compact = window.matchMedia("(max-width: 47.99rem)");
+  const menu = document.querySelector(".site-menu");
+  const fitMenu = () => { menu.open = !compact.matches; };
+  fitMenu();
+  compact.addEventListener("change", fitMenu);
+
+  // Each link is a playable WAV even without the inline player.
+  const bank = document.querySelector(".sound-bank");
+  if (bank) {
+    const pads = [...bank.querySelectorAll(".sound-keys a")];
+    const display = bank.querySelector('[role="status"]');
+    const hint = "Focus a pad to play with 1, Q, A, D or Z. Esc stops playback.";
+    display.textContent = hint;
+    let current;
+    const stop = () => {
+      current?.pause();
+      current = null;
+      pads.forEach(pad => pad.classList.remove("playing"));
+      display.textContent = hint;
+    };
+    const play = pad => {
+      stop();
+      const clip = new Audio(pad.href);
+      current = clip;
+      const finish = () => { if (current === clip) stop(); };
+      clip.addEventListener("ended", finish);
+      clip.play().then(() => {
+        if (current !== clip) return;
+        pad.classList.add("playing");
+        display.textContent = "Playing " + pad.lastChild.textContent.trim() + " · Esc to stop";
+      }).catch(() => {
+        if (current !== clip) return;
+        stop();
+        display.textContent = "Playback unavailable. Open a pad link in a new tab to hear its WAV.";
+      });
+    };
+    const modified = e => e.altKey || e.ctrlKey || e.metaKey || e.shiftKey;
+    pads.forEach(pad => pad.addEventListener("click", e => {
+      if (modified(e)) return;
+      e.preventDefault();
+      play(pad);
+    }));
+    bank.addEventListener("keydown", e => {
+      if (modified(e) || e.repeat) return;
+      if (e.key === "Escape") return stop();
+      const pad = pads.find(link => link.querySelector("kbd").textContent === e.key.toUpperCase());
+      if (pad) { e.preventDefault(); play(pad); }
+    });
   }
   const ui = document.querySelector("[data-boris-search-ui]");
   if (!ui) return;
@@ -102,7 +147,7 @@
   const render = () => {
     results.replaceChildren();
     const query = normalize(input.value);
-    if (!query) { setStatus(documents.length ? "Type to search the site." : "Search index unavailable."); return; }
+    if (!query) { setStatus(documents.length ? "Press / to search." : "Search index unavailable."); return; }
     const terms = query.split(" ").filter(Boolean);
     const matches = documents.map(doc => scoreDocument(doc, terms, query)).filter(Boolean).sort((a, b) => b.score - a.score || String(a.doc.path).localeCompare(String(b.doc.path)) || a.sectionIndex - b.sectionIndex);
     if (!matches.length) { setStatus("No results. Try a different search."); return; }

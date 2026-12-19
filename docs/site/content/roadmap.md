@@ -10,19 +10,13 @@ summary: A native-first future for brownnote, with portable projects, faithful l
 # The brownnote roadmap {#direction .hero-heading}
 
 brownnote started as plumbing between a fart synth and a guitar pedal.
-The next goal is a native instrument for playing pads, shaping sounds,
-and recording loops that you can keep working on in a digital audio
-workstation, or DAW.
+Today the standalone instrument plays a sixteen-pad kit, records loops
+and exports editable performances. Start with [[guides/native|native pads and loops]]
+or [[guides/projects|saving and exporting a session]].
 
-The personality stays. The work ahead is to make the instrument dependable,
-expand what you can play, and preserve the music when you leave brownnote.
-
-> This is a proposed roadmap, not a promise of release dates. The
-> milestones below are plans; **What exists today** lists only work that
-> has landed and cites the issue that delivered it. Integration choices
-> need working demonstrations before we claim compatibility.
->
-> Last reviewed: 10 November 2026.
+The remaining hardware and release checks have no promised dates.
+This page separates the shipped controls from the tests still needed on
+physical devices. Last reviewed 19 December 2026.
 
 ## What exists today
 
@@ -32,6 +26,12 @@ The C command-line tool processes WAV or raw audio through the real
 The native Rust and Rune app runs on macOS on Apple silicon with built-in
 audio. It can:
 
+- Select and remember an audio output, retry a missing device or switch back
+  to the system default. The terminal can probe the remembered selection
+  with `--check-audio --selection saved` (#101, #212).
+- Indicate overload with a latched CLIP light and fade stolen voices.
+  Exhausting all eight fading tails can still produce a click (#102, #121).
+- Set tempo and follow a visual beat and count-in display (#240).
 - Import WAV samples into the sixteen pads and shape each pad with gain,
   pan, pitch, and an ordered GuitarPedal pedal chain (#80–#85, #99).
 - Keep that kit in a portable project directory. Samples, pad settings,
@@ -59,7 +59,7 @@ audio. It can:
 - Export a DAW-neutral bundle of clips, MIDI notes, retained audio, and a
   manifest from the in-app EXPORT panel (#109, #198), then turn that
   bundle into an editable session in a pinned SoundCraft build with the
-  `brownnote-soundcraft` tool (#110, #111).
+  `brownnote-soundcraft` tool (#110, #111, #238, #241).
 
 Project data survives a quit through an explicit SAVE and a later OPEN.
 After a saved project has unsaved changes, background autosave writes a
@@ -71,9 +71,10 @@ explicit SAVE before recovery copies are written, quitting does not
 auto-save, and the real-machine kill-then-reopen listening check remains
 open (#100, #196).
 
-These paths are proven by automated tests and a packaged smoke run that
-uses a silent mixer. Audible output, physical device loss, and a named
-MIDI controller are still unproven and appear under **Still open**.
+The default recovery history budget is 64 MiB, excluding the current
+project and its media. Saving never automatically deletes your files (#197).
+The [retention guide](https://github.com/drawmeanelephant/brownnote/blob/main/native/docs/project-retention.md)
+describes which generations the app protects.
 
 The [[guides/studio|browser studio]] has sequencing, mixing, layered loop
 recording, Web MIDI pad input, microphone recording, saved patches, and
@@ -85,8 +86,9 @@ rewrite.
 
 ## Still open
 
-- Audio device selection and recovery from device loss (#101).
-- Mix overload reporting and click-resistant voice stealing (#102).
+- Listening and latency checks on physical devices, including unplugging
+  a selected interface and reconnecting it (#101).
+- Listening tests for overload and voice stealing under heavy load (#102).
 - A named physical MIDI controller. Learn and input have run through a
   virtual MIDI port only (#105).
 - MIDI clock output to external instruments (#115) and recording the
@@ -252,8 +254,8 @@ into a pedal chain, saved, and reopened outside the original checkout. The
 project format and asset handling for G1 exist, with the first failure
 checks from G8.
 
-The M1 items still open are audio device selection and device loss (#101)
-and overload reporting with click-resistant voice stealing (#102).
+Physical recovery and listening checks remain open for output devices
+(#101) and overload and voice stealing (#102).
 
 ### M2. My native loop keeps what I played {#m2-loop}
 
