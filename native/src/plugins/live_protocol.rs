@@ -3,7 +3,7 @@
 //! Only the live worker thread uses this module. It owns the helper process,
 //! its pipes and every wait; the audio callback never touches it.
 use crate::pedals::offline::{
-    HelperCommand,
+    HelperCommand, Param,
     protocol::{HelperError, MAX_MESSAGE, Open, PluginInfo},
 };
 use std::{
@@ -59,6 +59,8 @@ pub struct NoteEnd {
 
 #[derive(Debug)]
 enum Reply {
+    Params(Vec<Param>),
+    Editor,
     Ready(PluginInfo),
     Block {
         frames: u32,
@@ -197,6 +199,17 @@ fn read_reply(input: &mut impl Read) -> io::Result<Option<Reply>> {
         }
     };
     Ok(Some(match tag[0] {
+        b'Q' => {
+            let values: Vec<Param> =
+                serde_json::from_slice(&payload).map_err(|e| invalid(e.to_string()))?;
+            if values.windows(2).any(|w| w[0].id >= w[1].id)
+                || values.iter().any(|p| !(0.0..=1.0).contains(&p.value))
+            {
+                return Err(invalid("invalid VST3 controller snapshot"));
+            }
+            Reply::Params(values)
+        }
+        b'G' if payload.is_empty() => Reply::Editor,
         b'R' => Reply::Ready(
             serde_json::from_slice(&payload).map_err(|error| invalid(error.to_string()))?,
         ),
@@ -390,6 +403,8 @@ impl Helper {
     fn unexpected(&mut self, wanted: &str, got: &Reply) -> HelperFault {
         self.kill();
         let got = match got {
+            Reply::Params(_) => "parameters",
+            Reply::Editor => "editor",
             Reply::Ready(_) => "ready",
             Reply::Block { .. } => "block",
             Reply::State(_) => "state",
@@ -439,6 +454,24 @@ impl Helper {
             }
             Reply::Error(error) => Ok(Err(error)),
             other => Err(self.unexpected("block", &other)),
+        }
+    }
+
+    pub fn parameters(&mut self, timeout: Duration) -> Answer<Vec<Param>> {
+        self.send(frame(b'Q', &[]))?;
+        match self.recv(timeout)? {
+            Reply::Params(values) => Ok(Ok(values)),
+            Reply::Error(error) => Ok(Err(error)),
+            other => Err(self.unexpected("parameters", &other)),
+        }
+    }
+
+    pub fn editor(&mut self, timeout: Duration) -> Answer<()> {
+        self.send(frame(b'G', &[]))?;
+        match self.recv(timeout)? {
+            Reply::Editor => Ok(Ok(())),
+            Reply::Error(error) => Ok(Err(error)),
+            other => Err(self.unexpected("editor", &other)),
         }
     }
 

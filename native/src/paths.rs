@@ -25,6 +25,7 @@ pub enum Resource {
     Preferences,
     /// The `brownnote-clap-live` helper process (D8, machine-local).
     ClapLive,
+    Vst3,
 }
 
 impl Resource {
@@ -38,6 +39,7 @@ impl Resource {
             Self::Cache => "--pedal-cache DIR or BROWNNOTE_CACHE",
             Self::Recovery => "BROWNNOTE_RECOVERY",
             Self::Preferences => "BROWNNOTE_PREFERENCES",
+            Self::Vst3 => "BROWNNOTE_VST3_HELPER",
             Self::ClapLive => "BROWNNOTE_CLAP_LIVE_HELPER (or install the bundled helper)",
         }
     }
@@ -110,6 +112,7 @@ pub struct Environment {
     pub cache: Option<PathBuf>,
     pub recovery: Option<PathBuf>,
     pub preferences: Option<PathBuf>,
+    pub vst3: Option<PathBuf>,
     pub clap_live: Option<PathBuf>,
 }
 
@@ -152,6 +155,7 @@ impl Resolver {
                 cache: get("BROWNNOTE_CACHE"),
                 recovery: get("BROWNNOTE_RECOVERY"),
                 preferences: get("BROWNNOTE_PREFERENCES"),
+                vst3: get("BROWNNOTE_VST3_HELPER"),
                 clap_live: get("BROWNNOTE_CLAP_LIVE_HELPER"),
             },
         ))
@@ -231,6 +235,7 @@ impl Resolver {
             Resource::Cache => &self.environment.cache,
             Resource::Recovery => &self.environment.recovery,
             Resource::Preferences => &self.environment.preferences,
+            Resource::Vst3 => &self.environment.vst3,
             Resource::ClapLive => &self.environment.clap_live,
         };
         if let Some(path) = explicit.or(environment.as_deref()) {
@@ -301,6 +306,10 @@ impl Resolver {
             (Resource::Bench, Some(repo)) => {
                 repo.join(tool("vendor/GuitarPedal/Validation/bench/bench"))
             }
+            (Resource::Vst3, Some(repo)) => {
+                repo.join(tool("native/plugin-host/target/debug/brownnote-vst3"))
+            }
+            (Resource::Vst3, None) => root.join(tool("tools/brownnote-vst3")),
             (Resource::ClapLive, Some(repo)) => {
                 repo.join(tool("native/plugin-host/target/debug/brownnote-clap-live"))
             }
