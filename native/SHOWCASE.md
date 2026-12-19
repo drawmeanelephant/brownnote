@@ -55,12 +55,21 @@ python3 scripts/showcase.py sheet     # comparison sheets from the stills
 python3 scripts/showcase.py clips     # 60 fps clips of the performance scene and lab per look
 python3 scripts/showcase.py docs      # refresh docs/showcase from the sheets and clips
 python3 scripts/showcase_measure.py --runs 5          # headless CPU/GPU cost, fresh process per run
-python3 scripts/showcase_measure.py --vs OTHER_BINARY # paired A/B against another build
+BROWNNOTE_SAMPLES="$PWD/../recordings" python3 scripts/showcase_measure.py --vs OTHER_BINARY
 python3 scripts/showcase_native.py --runs 3           # real windows: pacing and CPU per frame
 ```
 
 Output goes to `target/showcase/`. Stills and clips are headless captures on Rune's virtual
 clock: they are deterministic and say nothing about desktop smoothness.
+
+Set `BROWNNOTE_SAMPLES` for both builds when the other binary lives outside the checkout.
+Otherwise it may find no kit and skip every hit. To check prewarm, run a real macOS window
+through the end of a burst and read `pipeline compiles` on stderr:
+
+```sh
+target/perf/brownnote-showcase --native --look bunker --fx full --scene storm --probe \
+  --no-audio --trace target/storm.jsonl --frames 900
+```
 
 ## Recommendation
 
@@ -77,7 +86,7 @@ clock: they are deterministic and say nothing about desktop smoothness.
 | Display grain | **Simplify**: Bunker only | At 0.05 it moves display pixels by about 2 levels in 255 on average (12 at most), at 1× and 2× alike: faint LCD texture. Afterhours' 0.02 did not show on its near-black display, so it is now 0. Alone: +0.4 ms, mostly the fixed cost of an effect pass. |
 | Lens glass over the display (rune-fx lens) | **Reject** | Blurs and refracts the waveform, the thing the display exists to show (see the lab still). |
 | Scene lighting (rune-light) | **Reject at this revision** | rune-light renders a whole frame in its own compute pass. It does not fit as a layer at an effect slot, so it was not attempted. |
-| Shader prewarm | **Not available** | The only whole-pipeline builder is a hidden test helper. First use costs about 1 ms CPU instead (below). |
+| Shader prewarm | **macOS windows** | Prepare the starting look's effect families during launch. A ready renderer removes those compiles from the first frame and first hit. |
 
 ![Overlapping hits in each look: full, light and off tiers, and reduced motion](docs/showcase/comparison-tiers.jpg)
 
@@ -115,6 +124,20 @@ rune::App::new(spec).compositor(Look::default()).run();
 `src/showcase/` is the instrument: kit, engine, output, settings, keys and scenes. Nothing in
 `look` or the showcase runs on the audio thread; the callback is the main app's, unchanged.
 
+### First use on macOS
+
+Before loading the kit, the showcase calls `Look::prewarm`. Rune's worker prepares a small
+`Bgra8Unorm` frame without drawing it. Plastic and metal share one fill pipeline. Full Bunker
+also prepares grain, glow and ripple. The starting tier, mask and explicit reduced-motion flag
+limit the selection. `--lab` uses its own cells, including the frosted lens and blur passes.
+
+Each `Look` checks once, without waiting. It takes a ready renderer only for the same live
+device key and target format. Otherwise it builds as usual. Releasing the GPU drops both
+the renderer and any pending result. Effects introduced by later changes and `Rgba16Float`
+isolated layers compile on demand. The storm draws its effect slots directly into the window,
+so precompiling a second set would add unused work. Headless `Rgba8Unorm` captures use a
+separate device and never request prewarm. Other platforms keep the frame's cache-aware path.
+
 ## Measurements
 
 Apple M4, macOS 27.3, 120 Hz display, perf profile. **Storm** hits every pad every 120 ms for
@@ -148,7 +171,7 @@ light tier leaves about 4 ms. A slower GPU should default to the light tier. Eve
 included, has single GPU frames of 6–10 ms, so maxima are not attributed to effects. GPU times
 are elapsed time at whatever clock the GPU chose, which is why an idle frame looks expensive.
 
-**First use**: the first frame compiles 1–3 effect pipelines and costs 4.7–4.9 ms CPU against
+**Headless first use**: the first frame compiles 1–3 effect pipelines and costs 4.7–4.9 ms CPU against
 3.7–3.9 ms with effects off. The first hit compiles 2 more: 1.1–1.3 ms CPU on that frame and
 0.8–0.9 ms on the next. Steady-state CPU p95 stays under 1 ms in every row.
 
@@ -182,7 +205,8 @@ For about the first second after launch, a window that animates from its first f
   permission, which this session did not have. To measure input-to-submit by hand, run
   `target/perf/brownnote-showcase --probe --no-audio`, play keys, and read the `latency` lines on
   stderr. They time from the OS event to the frame's submit and its target refresh, not photons.
-- GPU time in a window: timestamps are headless only.
+- GPU time in the historical native pacing runs above. Current window probes also report
+  GPU time when the device supports timestamp queries.
 - Other GPUs, Intel Macs, Windows and Linux.
 
 ## Failed and rejected experiments
@@ -197,7 +221,7 @@ For about the first second after launch, a window that animates from its first f
 - **A 16 ms settle wake.** It drew motion at 60 Hz on the 120 Hz panel. The showcase now asks for
   the next frame while anything settles. The main app's `ui.rs` still advances its flash and meter on
   a 33 ms poll while anything is lit, so they step at about 30 Hz; that is a separate change.
-- **Lens glass, rune-light, shader prewarm**: rejected or unavailable (above).
+- **Lens glass, rune-light**: rejected or unavailable (above).
 - Rune's `check-native-pacing.py` assumes the trace header's refresh rate. The header said 60 Hz
   while the display ran at 120 Hz, so its "short gaps" failures were an artifact;
   `showcase_native.py` reads present intervals in refreshes instead.

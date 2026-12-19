@@ -111,6 +111,35 @@ fn flags_pick_look_effects_mask_and_view() {
 }
 
 #[test]
+fn prewarm_matches_the_slots_drawn_after_a_hit() {
+    use std::collections::BTreeSet;
+
+    for flags in [
+        &[][..],
+        &["--look", "space"],
+        &["--look", "afterhours", "--reduced-motion"],
+        &["--fx", "off"],
+        &["--fx", "light"],
+        &["--only", "glow,ripple"],
+        &["--lab", "--fx", "off"],
+    ] {
+        let options = args(flags.iter().map(|s| s.to_string()).collect())
+            .unwrap()
+            .options;
+        let warmed: BTreeSet<_> = warm_kinds(&options).collect();
+        let mut rt = runtime_with(None, options, (1120.0, 800.0));
+        rt.update(|s, _| {
+            for pad in 0..6 {
+                s.trigger(pad, 1.0, [0.5, 0.5]);
+            }
+        });
+        run(&mut rt, 0.05);
+        let drawn: BTreeSet<_> = rt.effect_slots().map(|slot| slot.mark & 0xff).collect();
+        assert_eq!(warmed, drawn, "{flags:?}");
+    }
+}
+
+#[test]
 fn pointer_hits_keep_the_velocity_curve_and_light_scales_with_it() {
     let mut rt = runtime();
     for (pad, relative, low, high) in [(0, 0.02, 0.95, 1.0), (1, 0.98, 0.4, 0.45)] {
