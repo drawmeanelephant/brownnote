@@ -14,9 +14,9 @@ This page is the architecture. The decisions behind it are D23–D32 in
 │    browser,      owns the helper,      pops finished blocks,         │
 │    generic       every deadline,       adds them to the mix          │
 │    parameters    state, capture        (never waits)                 │
-│       │               │ stdin  O P A C V W S E                       │
+│       │               │ stdin  O P Q G S E                             │
 └───────┼───────────────┼───────────────────────────────────────────────┘
-        │               │ stdout R L a v w T D X n
+        │               │ stdout R L T D X + Q/G replies
         │ scan          ▼
         │  ┌─ brownnote-vst3 live ──────────────────────────────┐
         │  │ main thread: factory, every call except process(),  │
@@ -37,9 +37,13 @@ This page is the architecture. The decisions behind it are D23–D32 in
   helpers are built from exactly what they were built from before.
 - `native/plugin-host/vst3-fixture` builds the deterministic test plugins:
   an instrument, an effect, several classes in one bundle, and the faults.
+  It is a standalone crate with its own workspace, not a plugin-host
+  workspace member, so `make native-plugin-host` does not build it; build it
+  directly with `cargo build` in its directory.
 - Every `unsafe` dereference of plugin code is in `vst3-host/src/com.rs`
-  (host objects the plugin calls) and `vst3-host/src/instance.rs` (calls into
-  the plugin). The app crate is unchanged in its safety rules.
+  (host objects the plugin calls), `vst3-host/src/factory.rs` (the
+  `bundleEntry`/`GetPluginFactory` calls) and `vst3-host/src/instance.rs`
+  (calls into the plugin). The app crate is unchanged in its safety rules.
 
 ## Binding
 
@@ -49,7 +53,9 @@ from Steinberg's interface headers. It is MIT OR Apache-2.0, depends on
 checkout is needed to build. It covers every interface a host needs:
 factory, component, audio processor, event and parameter queues, connection
 points, edit controller, component handler, plug view, streams and stream
-attributes, host application, run loop, MIDI mapping.
+attributes, host application, run loop and MIDI mapping. The helper currently
+uses the note-event path only: `IMidiMapping` is bound but not consulted, so
+controllers other than notes are not forwarded yet.
 
 Steinberg's SDK is MIT-licensed since 2026
 ([`LICENSE.txt`](https://github.com/steinbergmedia/vst3sdk/blob/master/LICENSE.txt),
@@ -68,16 +74,20 @@ that contract literally.
 | Protocol | reads stdin; for a `P` message, calls `process()` and writes the block | touches the controller or the view |
 
 A call that belongs to the main thread arrives on the protocol thread and is
-handed over with `dispatch_async_f` to the main queue; the protocol thread
-waits for its result. The app's deadlines are the only bounds on that wait.
+forwarded over a bounded mpsc request/reply channel to the main loop, which
+polls it with an 8 ms timeout and pumps AppKit itself (`bn_app_pump`, a drain
+loop; the helper never calls `[NSApp run]`). The app's deadlines are the only
+bounds on that wait.
 
-This is what JUCE-built plugins need on macOS. JUCE creates its message
-manager on the thread that calls `GetPluginFactory` and services it from the
-main run loop, so both must be the real main thread. (JUCE's `IRunLoop`
-bridging is compiled for Linux and BSD only.)
+Every protocol frame is written by the protocol thread's single writer; the
+main thread never writes frames, so a reply and anything else can never
+interleave. Plugin-initiated notices are drained into the replies the app
+already reads rather than sent as separate frames.
 
-All frames leave through one writer guarded by a mutex, so a reply and a
-plugin-initiated notification can never interleave.
+Keeping every non-`process()` call on the real main thread is what
+JUCE-built plugins need on macOS: JUCE creates its message manager on the
+thread that calls `GetPluginFactory` and services it from the main run loop.
+(JUCE's `IRunLoop` bridging is compiled for Linux and BSD only.)
 
 ## Lifecycle
 
@@ -95,11 +105,12 @@ first failure with its error code:
    `initialize` and `setComponentHandler`.
 6. Connect the two `IConnectionPoint`s, each to the other, once.
 7. Load the saved component state, then the controller state.
-8. Buses: `setBusArrangements` for the layout the app asked for (an
-   instrument has no audio input; it takes stereo or mono output). A plugin
-   that cannot do it is `unsupported`.
-9. `setActive(true)`, `setupProcessing` (32-bit float, the app's rate, the
-   block size), `setProcessing(true)`.
+8. Buses: inspect the main audio buses with `getBusInfo` and activate the
+   ones the app uses (an instrument has no audio input; it takes stereo or
+   mono output). A plugin whose main output is neither the requested channel
+   count nor mono is `unsupported`.
+9. `setupProcessing` (32-bit float, the app's rate, the block size),
+   `setActive(true)`, `setProcessing(true)`.
 
 Shutdown reverses it: `setProcessing(false)`, `setActive(false)`, disconnect,
 `terminate` the controller and the component, `bundleExit`. Every failure
@@ -133,7 +144,7 @@ the existing `MAX_STATE_BYTES`.
 | `backend` | `vst3` |
 | `id` | the class ID, 32 uppercase hex digits, as Steinberg's `moduleinfo.json` writes it |
 | `artifact` | SHA-256 of the bundle's Mach-O |
-| `abi` | `vst3` and the SDK version the class declares, for example `vst3 3.8.0` |
+| `abi` | `vst3` (the scan output reports the declared SDK version separately, but identity does not include it) |
 | `version` | the class version |
 
 The bundle path is `location_hint`, a machine hint, as for CLAP. A project
@@ -164,8 +175,12 @@ creates no instance, so it never runs a plugin's audio or editor code.
 
 ### Live instrument
 
-[LIVE_PROTOCOL.md](../src/plugins/LIVE_PROTOCOL.md), version 2 for VST3
-only. Version 1, which the CLAP helper speaks, is unchanged.
+[LIVE_PROTOCOL.md](../src/plugins/LIVE_PROTOCOL.md), version 1, with the
+`backend` header set to `"vst3"`. The VST3 helper answers two extra frames:
+`Q` (parameter snapshot; replies with the controller's current normalized
+values) and `G` (open the editor). Parameter edits are applied by the
+helper's main thread. The CLAP helper speaks the same version 1 framing and
+rejects `Q` and `G`; its byte stream is unchanged.
 
 ### Offline effect
 
@@ -181,8 +196,9 @@ only. Version 1, which the CLAP helper speaks, is unchanged.
 | Plugin crashes while processing | the worker restarts the helper with the last saved state, within the existing restart budget, then disables the instrument |
 | Plugin hangs | the block deadline kills the helper; counted as a timeout; same restart path |
 | NaN or infinity | the block is dropped; counted; same restart path |
-| A scan crashes or hangs | recorded in the scan cache as failed; not retried until a rescan |
-| Editor fails to attach or closes itself | audio keeps running; the panel shows why |
+| A scan crashes or hangs | shown in the browser's error list for the session; the next scan retries it (there is no persistent cache yet) |
+| Editor fails to attach | audio keeps running; the panel shows why |
+| Plugin closes its own editor window | not detected yet: nothing polls the window state back to the app, so the panel keeps its last state (known limitation) |
 
 ## Limits
 
@@ -191,3 +207,10 @@ only. Version 1, which the CLAP helper speaks, is unchanged.
 - One live instrument per project, as for CLAP.
 - Live VST3 effect processing is not implemented; VST3 effects render a pad
   offline through the existing renderer.
+- Note events only: pitch bend, modulation and other MIDI controllers are
+  not forwarded (`IMidiMapping` is bound but unused).
+- Scanning bounds: 5 seconds and a 2 MiB stdout cap per bundle; discovery
+  walks at most 512 bundles, 5 levels deep; the helper reports at most 4096
+  classes per factory; artifact hashing covers at most 1 GiB of Mach-O.
+- Scan results live in memory for the browser session only; there is no
+  persistent cache yet (see D32).

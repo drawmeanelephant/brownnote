@@ -151,20 +151,24 @@ measurements. These are the decisions behind it.
   costs only its timeout.
 - **D25. The main thread owns the plugin.** In the `live` and `offline`
   roles the main thread creates the factory and makes every call except
-  `process()`, and it runs the AppKit run loop. The protocol thread that
-  reads stdin calls `process()`. That is the VST3 thread contract, and it is
+  `process()`, and it drives the AppKit event loop (pumping it between
+  requests rather than calling `[NSApp run]`). The protocol thread that
+  reads stdin calls `process()` and hands main-thread work over a bounded
+  mpsc request/reply channel. That is the VST3 thread contract, and it is
   what JUCE's wrapper relies on on macOS: it creates its message manager on
   the thread that calls `GetPluginFactory` and services it from the main run
   loop. (JUCE's `IRunLoop` bridging exists only on Linux.)
 - **D26. Protocols.** A live VST3 instrument keeps the live protocol's
-  framing and session, as `backend: "vst3"`. Protocol version 2 adds the
-  editor, main-thread parameter edits and plugin-initiated notifications as
-  optional messages that only the VST3 helper sends; the CLAP helper stays
-  version 1, byte for byte. A VST3 effect uses the offline protocol
-  unchanged. Scanning is a new one-request JSON protocol.
+  framing, session and version 1, as `backend: "vst3"`. The VST3 helper
+  answers two extra frames on top of version 1 — `Q` (parameter snapshot)
+  and `G` (editor open) — which the CLAP helper rejects; the CLAP helper's
+  byte stream is unchanged. Parameter edits are applied by the helper's
+  main thread. A VST3 effect uses the offline protocol unchanged. Scanning
+  is a new one-request JSON protocol.
 - **D27. VST3 identity.** `backend` is `vst3`; the ID is the class ID as 32
   uppercase hex digits; the artifact is the SHA-256 of the bundle's Mach-O;
-  `abi` is `vst3` plus the SDK version the class declares; `version` is the
+  `abi` is `vst3` (the scan output reports the declared SDK version
+  separately, but identity does not include it); `version` is the
   class version. The bundle path stays a machine hint. The project document
   accepts `vst3` beside `clap`; LADSPA instruments remain unsupported.
 - **D28. VST3 state.** One opaque, bounded blob that frames the component
@@ -177,15 +181,16 @@ measurements. These are the decisions behind it.
   is kept: a broken editor ends the helper and never the app.
 - **D30. MIDI.** Notes are always VST3 events. Sustain stays applied by the
   host, as for CLAP, so it works with every plugin and no note can stick.
-  Pitch bend, modulation and other controllers go through `IMidiMapping` when
-  the plugin implements it and are reported unsupported when it does not.
+  Pitch bend, modulation and other controllers are not forwarded yet: the
+  helper sends note events only and does not consult `IMidiMapping`.
 - **D31. Effects.** A VST3 audio effect runs through the existing offline
   renderer first, beside CLAP and LADSPA pad stages. Live VST3 effect
   processing is not part of this change.
-- **D32. Scan cache.** Scan results live in a machine-local JSON cache under
-  the app's preferences directory, keyed by path, size, modification time and
-  artifact hash. A failure is cached too, so a known-broken plugin is not
-  loaded again until the user asks for a rescan.
+- **D32. Scan results.** Scan results and failures live in memory for the
+  browser session: a broken plugin surfaces in the browser's error list and
+  is retried on the next scan. A persistent machine-local cache (keyed by
+  path, size, modification time and artifact hash, failures included) is
+  future work, not part of this change.
 
 ## How lanes plug into the app
 
