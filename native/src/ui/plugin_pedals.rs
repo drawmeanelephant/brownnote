@@ -67,6 +67,9 @@ pub fn default_helpers() -> Helpers {
         })
     };
     let mut helpers = Helpers::new();
+    if let Ok(command) = brownnote_native::plugins::helper::vst3("offline") {
+        helpers = helpers.with(Backend::Vst3, command);
+    }
     if let Some(program) = program("BROWNNOTE_CLAP_HELPER") {
         helpers = helpers.with(
             Backend::Clap,
@@ -401,6 +404,7 @@ pub fn active(s: &State, pad: usize) -> bool {
 /// `.so` is not misrouted.
 fn backend_for(path: &Path, helpers: &Helpers) -> Backend {
     match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("vst3") => Backend::Vst3,
         Some("so" | "dylib" | "dll") if helpers.get(Backend::Ladspa).is_some() => Backend::Ladspa,
         _ => Backend::Clap,
     }
@@ -455,7 +459,11 @@ pub fn add(s: &mut State, pad: usize) {
         Some("A pad holds at most four plugin stages.")
     } else if !path.is_absolute() {
         Some("Enter the plugin's absolute path.")
-    } else if id.is_empty() {
+    } else if id.is_empty()
+        && !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("vst3"))
+    {
         Some(
             "Enter the plugin ID: a CLAP ID such as com.airwindows.consolidated, or a LADSPA ID such as 1779:Plate.",
         )

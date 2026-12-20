@@ -39,6 +39,7 @@ pub const MAX_LATENCY_SECONDS: u32 = 1;
 #[serde(rename_all = "snake_case")]
 pub enum Backend {
     Clap,
+    Vst3,
     Ladspa,
 }
 
@@ -48,6 +49,7 @@ impl Backend {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Clap => "clap",
+            Self::Vst3 => "vst3",
             Self::Ladspa => "ladspa",
         }
     }
@@ -57,6 +59,7 @@ impl fmt::Display for Backend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Clap => "CLAP",
+            Self::Vst3 => "VST3",
             Self::Ladspa => "LADSPA",
         })
     }

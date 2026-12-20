@@ -11,6 +11,10 @@ both directions for bounded batch renders; this one streams **events in,
 audio out**, one fixed-size block per exchange, forever, for a live
 instrument. Both share the open/ready handshake shape and the error frame.
 
+The VST3 helper (`brownnote-vst3 live`) speaks this same version 1 protocol
+with `backend` set to `"vst3"`, and additionally answers the `Q` and `G`
+frames documented in step 6 below. The CLAP helper rejects both.
+
 The helper process is never the audio callback. Only the app's live worker
 thread speaks this protocol, and every wait it makes has a deadline; the
 audio callback only reads blocks the worker has already received.
@@ -63,5 +67,15 @@ If stdin closes early the helper exits 0 without a reply.
 
 4. App may send `S` (save state) between blocks; the helper replies `T`
    (state): one byte flag, then the state bytes if the flag is 1.
+   VST3 replies with `U` instead of `T` for the first snapshot after
+   `setDirty(true)`. The payload is identical. The app counts these edits
+   separately from parameter changes for autosave and open checks.
 5. App sends `E` (end) to finish. The helper stops processing, saves state,
    deactivates, replies `D` (done, same payload shape as `T`) and exits 0.
+6. VST3 only, between blocks: the app may send `Q` (parameter snapshot);
+   the helper replies `Q` with a JSON array of `{id, value}` objects, the
+   last known normalized values sorted by id. The app may also send `G`
+   (open editor, or focus it when already open); the helper replies `G`
+   with an empty payload. Both are answered by the helper's main thread;
+   a failure is an `X` error frame. The CLAP helper treats either incoming
+   frame as unexpected and exits 2.

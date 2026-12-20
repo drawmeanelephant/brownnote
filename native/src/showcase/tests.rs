@@ -78,6 +78,20 @@ fn element(rt: &Runtime<State>, key: &str) -> ElementInfo {
 }
 
 #[test]
+fn partial_frames_require_explicit_opt_in() {
+    use rune::compose::Compositor;
+    for enabled in [false, true] {
+        let flags = if enabled {
+            vec!["--partial-frames".into()]
+        } else {
+            vec![]
+        };
+        let look = Look::default().with_partial_frames(args(flags).unwrap().partial);
+        assert_eq!(<Look as Compositor<State>>::partial_frames(&look), enabled);
+    }
+}
+
+#[test]
 fn flags_pick_look_effects_mask_and_view() {
     let Ok(a) = args(
         [

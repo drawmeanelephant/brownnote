@@ -186,9 +186,14 @@ pins are in [`pin.json`](pin.json).
 | Instrument | Poly Mod Synth 0.1.0 (`com.moist-plugins-gmbh.poly-mod-synth`), a polyphonic saw synth with note IDs, velocity, attack/release and note-end events | Built from [nih-plug](https://github.com/robbert-vdh/nih-plug) `de421011f41a6d10fc8c7a6084e4f4dee0143683` with `cargo build --locked --release -p poly_mod_synth`. The binary hash depends on the toolchain and is recorded per run. | ISC source. nih-plug's default features also export VST3, so the built binary includes GPLv3 code. |
 | Effect | Airwindows Consolidated (`com.airwindows.consolidated`), default processor Galactic | Release dmg from the rolling `DAWPlugin` tag at [airwin2rack](https://github.com/baconpaul/airwin2rack). See `pin.json` for the current version, revision, and hashes. Expanded with `pkgutil`, not installed. | MIT source; the upstream README notes that the JUCE/VST3 DAW build may include GPL3 assets. |
 
-The `DAWPlugin` tag is rolling. If the pinned dmg disappears or its hash
-changes, `prepare.py` stops; re-pin explicitly rather than accepting a new
-binary.
+The `DAWPlugin` tag is rolling. Native CI caches the dmg by SHA-256.
+Pull requests reuse the main branch's Rust caches without saving large
+per-PR copies in the core and plugin jobs, reducing eviction pressure.
+A cold cache still requires the exact pinned asset. If it disappears or its
+hash changes, `prepare.py` stops. To re-pin, verify the upstream dmg digest,
+expand the CLAP package, verify its signature and team, then update the
+version, revision, URL and both hashes in `pin.json`. Run the probe with
+a clean `.work` to exercise the download.
 The committed research measurements predate pin updates. See
 [`evidence/measurements.json`](evidence/measurements.json) for the executable
 hashes from that run.

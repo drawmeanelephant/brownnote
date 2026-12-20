@@ -1,0 +1,31 @@
+[package]
+name = "brownnote-vst3-host"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "brownnote_vst3_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "brownnote-vst3"
+path = "src/main.rs"
+
+[dependencies]
+# The offline protocol's wire types and the private-stdout handoff, shared
+# with the CLAP and LADSPA helper rather than copied.
+brownnote-plugin-host = { path = "../host" }
+# Rust bindings for the VST 3 interfaces, generated from Steinberg's
+# MIT-licensed headers; MIT OR Apache-2.0 (D23).
+vst3 = "=0.3.0"
+libloading = "=0.9.1"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

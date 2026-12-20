@@ -59,6 +59,15 @@ class Fetch(unittest.TestCase):
         self.assertEqual(self.dest.read_bytes(), b"data")
         self.assertEqual(opened.call_count, 2)
 
+    def test_missing_rolling_asset_requests_explicit_repin(self):
+        url = prepare.PIN["effect"]["dmg_url"]
+        missing = urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        with self.urlopen_returning(missing, missing) as opened:
+            with self.assertRaisesRegex(SystemExit, "404.*Re-pin"):
+                prepare.fetch(url, self.dest, attempts=2, delay=0)
+        self.assertEqual(opened.call_count, 2)
+        self.assertFalse(self.dest.exists())
+
     def test_recovers_after_a_mid_read_drop(self):
         dropped = BrokenBody(ConnectionResetError("reset by peer"))
         truncated = BrokenBody(http.client.IncompleteRead(b"partial"))

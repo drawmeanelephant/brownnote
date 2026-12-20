@@ -237,6 +237,8 @@ impl WarmFx {
 pub struct Look {
     fx: Option<(DeviceKey, FxRenderer)>,
     pending: Option<mpsc::Receiver<WarmFx>>,
+    partial: bool,
+    previous_motion: Option<bool>,
     live: bool,
     probe: Option<Probe>,
     at: Vec<u32>,
@@ -245,6 +247,12 @@ pub struct Look {
 }
 
 impl Look {
+    /// Experimental desktop redraws. Full frames remain the default.
+    pub fn with_partial_frames(mut self, enabled: bool) -> Self {
+        self.partial = enabled;
+        self
+    }
+
     /// A compositor that also records CPU and GPU frame timings (see `Probe`).
     pub fn probed(label: &str) -> Look {
         Look {
@@ -311,11 +319,16 @@ impl<S: Settling + 'static> Compositor<S> for Look {
         }
     }
 
+    fn partial_frames(&self) -> bool {
+        self.partial
+    }
+
     fn animating(&self) -> bool {
         self.live
     }
 
     fn release_gpu(&mut self) {
+        self.previous_motion = None;
         self.pending = None;
         self.fx = None;
         if let Some(probe) = self.probe.as_mut() {
@@ -338,7 +351,10 @@ impl<S: Settling + 'static> Compositor<S> for Look {
         self.at.clear();
         self.layers.clear();
         self.slots.clear();
+        let mut local = true;
         for slot in f.rt.effect_slots() {
+            local &= slot.instance.params[0] == 0.0
+                && matches!(slot.mark & 0xff, PLASTIC | GLOW | RIPPLE | METAL | GRAIN);
             let i = slot.instance;
             let k = slot.scale;
             let [x, y, w, h] = slot.rect.map(|v| v / k);
@@ -353,7 +369,14 @@ impl<S: Settling + 'static> Compositor<S> for Look {
                 .push(FxSlot::default().scale(k).clip(i.clip, i.fade));
         }
         let key = f.device_key();
-        if self.fx.as_ref().is_none_or(|(k, _)| *k != key) {
+        let same_device = self.fx.as_ref().is_some_and(|(k, _)| *k == key);
+        // Rune diffs geometry, payload and bleed. Reduced motion is external to
+        // those instances. Never reuse a baseline across a backdrop or GPU reset.
+        if self.partial && local && same_device && self.previous_motion == Some(reduced) {
+            f.effects_unchanged();
+        }
+        self.previous_motion = local.then_some(reduced);
+        if !same_device {
             // Never wait for compilation. Dropping the receiver also discards a late result.
             let fx = self
                 .pending
@@ -392,7 +415,7 @@ impl<S: Settling + 'static> Compositor<S> for Look {
         );
         let clear = f.rt.clear_color();
         if let Some(probe) = self.probe.as_mut() {
-            probe.begin(device, queue, f.encoder, f.target, clear);
+            probe.begin(device, queue, f.encoder, f.target);
         }
         f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, size);
         let at = &self.at;
@@ -410,6 +433,7 @@ impl<S: Settling + 'static> Compositor<S> for Look {
                             fx.blur_backdrop(device, queue, enc, backdrop, k);
                         }
                     }
+                    // draw_layer_in preserves Rune's pass-local site scissor.
                     EffectPhase::Draw(pass) => fx.draw_layer_in(pass, s.format, s.origin, k),
                 }
             },

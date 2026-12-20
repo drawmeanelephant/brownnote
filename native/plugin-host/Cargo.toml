@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["host", "fault-fixture", "ladspa-fixture"]
+members = ["host", "vst3-host", "fault-fixture", "ladspa-fixture"]
 
 [workspace.package]
 edition = "2024"

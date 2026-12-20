@@ -1053,6 +1053,24 @@ fn project_files(root: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
 }
 
 #[test]
+fn opaque_editor_edit_during_save_still_triggers_recovery() {
+    let root = Root::new();
+    let project = root.0.join("saved");
+    let mut s = state();
+    saved(&mut s, &project);
+    autosave_enabled(&mut s, &root.0.join("recovery"));
+    save(&mut s);
+    s.live.prior_editor_edits += 1;
+    finish(&mut s);
+    autosaved(&mut s);
+    assert!(s.projects.dirty);
+    assert!(copy_document(&s, &project).is_some());
+    saved(&mut s, &project);
+    autosaved(&mut s);
+    assert!(!s.projects.dirty);
+}
+
+#[test]
 fn project_controls_autosave_writes_one_separate_recovery_copy_after_idle() {
     let root = Root::new();
     let project = root.0.join("saved");
@@ -1274,6 +1292,7 @@ fn project_controls_autosave_skips_armed_busy_pending_and_unrendered_ticks() {
         })
         .unwrap();
     s.projects.pending = Some(Pending {
+        editor_revision: 0,
         root: project.clone(),
         kind: Kind::Recovery,
         job,

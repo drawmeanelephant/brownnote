@@ -45,6 +45,7 @@ enum Kind {
     Recovery,
 }
 struct Pending {
+    editor_revision: u64,
     root: PathBuf,
     kind: Kind,
     job: Job,
@@ -54,6 +55,7 @@ struct Pending {
 /// open never replaces it (D6: dirty means "differs from the last success").
 #[derive(Clone)]
 struct Saved {
+    editor_revision: u64,
     root: PathBuf,
     generation: GenerationId,
     /// Exactly the document a successful save wrote or an open applied.
@@ -87,7 +89,7 @@ pub struct Projects {
     autosave_job: Option<Job>,
     saved: Option<Saved>,
     dirty: bool,
-    observed: Option<Document>,
+    observed: Option<(Document, u64)>,
     checked_at: Instant,
     due: Option<Instant>,
     timer: Timer,
@@ -323,7 +325,12 @@ fn begin(s: &mut State, root: PathBuf, kind: Kind, request: Request) {
         .and_then(|service| service.start(request));
     match result {
         Ok(job) => {
-            s.projects.pending = Some(Pending { root, kind, job });
+            s.projects.pending = Some(Pending {
+                root,
+                kind,
+                job,
+                editor_revision: s.live.editor_revision(),
+            });
             s.projects.error = None;
             s.projects.notice = "Project worker is running; active pads remain usable.".into();
             if let Some(wake) = &s.wake {
@@ -513,14 +520,21 @@ fn autosave_failure(error: &Error) -> String {
 }
 
 /// A successful save or open is the only thing that clears dirtiness.
-fn remember_saved(s: &mut State, root: PathBuf, generation: GenerationId, document: Document) {
+fn remember_saved(
+    s: &mut State,
+    root: PathBuf,
+    generation: GenerationId,
+    document: Document,
+    editor_revision: u64,
+) {
     let document = user_state(&document);
     s.projects.saved = Some(Saved {
+        editor_revision,
         root,
         generation,
         document: document.clone(),
     });
-    s.projects.observed = Some(document);
+    s.projects.observed = Some((document, editor_revision));
     s.projects.dirty = false;
     s.projects.due = None;
     s.projects.checked_at = Instant::now();
@@ -576,9 +590,12 @@ fn tick_autosave(s: &mut State) -> bool {
             }
             Ok(snapshot) => {
                 let document = user_state(&snapshot.document);
-                let baseline = s.projects.saved.as_ref().map(|saved| &saved.document);
-                let differs = baseline != Some(&document);
-                let edited = s.projects.observed.as_ref() != Some(&document);
+                let revision = s.live.editor_revision();
+                let differs = s.projects.saved.as_ref().is_none_or(|saved| {
+                    saved.document != document || saved.editor_revision != revision
+                });
+                let observed = (document, revision);
+                let edited = s.projects.observed.as_ref() != Some(&observed);
                 if differs {
                     if !s.projects.dirty {
                         s.projects.autosave_status = format!(
@@ -601,7 +618,7 @@ fn tick_autosave(s: &mut State) -> bool {
                     s.projects.dirty = false;
                     s.projects.due = None;
                 }
-                s.projects.observed = Some(document);
+                s.projects.observed = Some(observed);
                 if s.projects.dirty && s.projects.due.is_some_and(|due| now >= due) {
                     captured = Some(snapshot);
                 }
@@ -658,7 +675,9 @@ fn tick_autosave(s: &mut State) -> bool {
     } else {
         None
     };
-    if gated && !blocked {
+    // The external editor can change opaque state while the live panel
+    // is hidden and the app has no UI events to drive the next check.
+    if (gated && !blocked) || s.live.has_vst3_session() {
         let check = s.projects.checked_at + s.projects.check_every;
         next = Some(next.map_or(check, |next| next.min(check)));
     }
@@ -700,7 +719,7 @@ fn finish_pending(s: &mut State) -> bool {
                     receipt.generation
                 );
                 s.projects.recovered_from = None;
-                remember_saved(s, pending.root, receipt.generation, *document);
+                remember_saved(s, pending.root, receipt.generation, *document, pending.editor_revision);
             }
             (Kind::Recovery, Completion::Recovery(options)) => {
                 s.projects.notice = "Choose an evidenced generation explicitly; hash order is not time order.".into();
@@ -709,7 +728,7 @@ fn finish_pending(s: &mut State) -> bool {
             (Kind::Open(choice, before), Completion::Opened(prepared)) => {
                 if s.devices.busy()
                     || snapshot(s)
-                        .map(|now| user_state(&now.document) != user_state(&before))
+                        .map(|now| user_state(&now.document) != user_state(&before) || s.live.editor_revision() != pending.editor_revision)
                         .unwrap_or(true)
                 {
                     return Err(Error::Admission(
@@ -815,6 +834,7 @@ fn finish_pending(s: &mut State) -> bool {
                     pending.root.clone(),
                     prepared.generation,
                     prepared.document.clone(),
+                    s.live.editor_revision(),
                 );
             }
             _ => return Err(Error::WorkerStopped),

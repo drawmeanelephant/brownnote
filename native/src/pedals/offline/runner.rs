@@ -284,6 +284,19 @@ fn write_loop(stdin: ChildStdin, outgoing: &mpsc::Receiver<Vec<u8>>) {
     }
 }
 
+fn matches_id(backend: Backend, requested: &str, loaded: &str) -> bool {
+    !loaded.is_empty()
+        && (requested == loaded || (backend == Backend::Vst3 && requested.is_empty()))
+}
+
+#[test]
+fn only_blank_vst3_probes_can_discover_an_id() {
+    assert!(matches_id(Backend::Vst3, "", "A"));
+    assert!(!matches_id(Backend::Vst3, "", ""));
+    assert!(!matches_id(Backend::Vst3, "B", "A"));
+    assert!(!matches_id(Backend::Clap, "", "A"));
+}
+
 #[allow(clippy::too_many_arguments)]
 fn open(
     helpers: &Helpers,
@@ -331,7 +344,7 @@ fn open(
             protocol::VERSION
         )));
     }
-    if info.plugin.backend != backend || info.plugin.id != plugin_id {
+    if info.plugin.backend != backend || !matches_id(backend, plugin_id, &info.plugin.id) {
         return Err(ErrorKind::Protocol(format!(
             "asked for {backend} {plugin_id}, the helper loaded {} {}",
             info.plugin.backend, info.plugin.id

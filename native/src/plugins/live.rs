@@ -1,4 +1,4 @@
-//! Live CLAP instrument backend: one pinned instrument in a helper process,
+//! Live CLAP and VST3 instrument backend: one pinned instrument in a helper process,
 //! played from the audio callback without the callback ever waiting for it.
 //!
 //! Three parties, each with one job:
@@ -147,9 +147,9 @@ impl LiveConfig {
 }
 
 fn validate_stage(stage: &Stage) -> Result<(), LiveError> {
-    if stage.plugin.backend != Backend::Clap {
+    if !matches!(stage.plugin.backend, Backend::Clap | Backend::Vst3) {
         return Err(LiveError::Invalid(format!(
-            "live instruments are CLAP only, not {}",
+            "unsupported live backend {}",
             stage.plugin.backend
         )));
     }
@@ -276,6 +276,7 @@ pub struct LiveStatus {
 
 #[derive(Default)]
 struct Shared {
+    editor_revision: AtomicU64,
     clock: AtomicU64,
     rendered: AtomicU64,
     state: AtomicU8,
@@ -521,6 +522,8 @@ pub struct Captured {
 type Reply<T> = mpsc::Sender<Result<T, LiveError>>;
 
 enum Command {
+    Editor(Reply<()>),
+    Parameters(Reply<Vec<Param>>),
     SaveState(Reply<Stage>),
     Capture(bool, Reply<Option<Captured>>),
     Stop(Reply<Stage>),
@@ -540,7 +543,7 @@ pub struct LiveHost {
 fn open_message(stage: &Stage, rate: u32) -> Open {
     Open {
         protocol: super::live_protocol::VERSION,
-        backend: Backend::Clap,
+        backend: stage.plugin.backend,
         plugin_id: stage.plugin.id.clone(),
         location: stage.location.to_string_lossy().into_owned(),
         rate,
@@ -575,7 +578,37 @@ fn open_helper(stage: &Stage, config: &LiveConfig) -> Result<(Helper, PluginInfo
             found: Box::new(info.plugin),
         });
     }
+    validate_controls(info.plugin.backend, info.params.len())?;
     Ok((helper, info))
+}
+
+fn validate_controls(backend: Backend, count: usize) -> Result<(), LiveError> {
+    use crate::pedals::offline::MAX_PARAMS;
+    if backend == Backend::Vst3 && count > MAX_PARAMS {
+        return Err(LiveError::Invalid(format!(
+            "VST3 instrument exposes {count} parameters, but projects support at most {MAX_PARAMS}"
+        )));
+    }
+    Ok(())
+}
+
+#[test]
+fn vst3_instrument_must_fit_project_before_selection() {
+    use crate::pedals::offline::MAX_PARAMS;
+    assert!(validate_controls(Backend::Vst3, MAX_PARAMS).is_ok());
+    assert!(validate_controls(Backend::Vst3, MAX_PARAMS + 1).is_err());
+    assert!(validate_controls(Backend::Clap, MAX_PARAMS + 1).is_ok());
+}
+
+pub fn instrument_backend(location: &std::path::Path) -> Backend {
+    if location
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("vst3"))
+    {
+        Backend::Vst3
+    } else {
+        Backend::Clap
+    }
 }
 
 /// Loads an instrument once, off the audio thread, to learn its identity and
@@ -590,7 +623,7 @@ pub fn identify(
     let mut process = Helper::spawn(helper, CHANNELS).map_err(LiveError::Helper)?;
     let open = Open {
         protocol: super::live_protocol::VERSION,
-        backend: Backend::Clap,
+        backend: instrument_backend(location),
         plugin_id: plugin_id.into(),
         location: location.to_string_lossy().into_owned(),
         rate,
@@ -603,6 +636,7 @@ pub fn identify(
         .open(&open, None, timeout)
         .map_err(LiveError::Helper)?
         .map_err(LiveError::Unavailable)?;
+    validate_controls(info.plugin.backend, info.params.len())?;
     let _ = process.end(timeout);
     Ok(info)
 }
@@ -684,6 +718,10 @@ impl LiveHost {
         &self.info
     }
 
+    pub fn editor_revision(&self) -> u64 {
+        self.shared.editor_revision.load(RELAXED)
+    }
+
     pub fn status(&self) -> LiveStatus {
         LiveStatus {
             state: self.shared.state(),
@@ -707,6 +745,26 @@ impl LiveHost {
         receive
             .recv_timeout(self.close_timeout * 4)
             .map_err(|_| LiveError::Helper(HelperFault::Timeout))?
+    }
+
+    pub fn parameters(&self) -> Result<mpsc::Receiver<Result<Vec<Param>, LiveError>>, LiveError> {
+        let (reply, receive) = mpsc::channel();
+        self.commands
+            .send(Command::Parameters(reply))
+            .map_err(|_| LiveError::Stopped)?;
+        Ok(receive)
+    }
+
+    /// The UI polls the result without waiting for a native window to open.
+    pub fn open_editor(&self) -> Result<mpsc::Receiver<Result<(), LiveError>>, LiveError> {
+        if self.info.plugin.backend != Backend::Vst3 {
+            return Err(LiveError::Invalid("Native editor requires VST3".into()));
+        }
+        let (reply, receive) = mpsc::channel();
+        self.commands
+            .send(Command::Editor(reply))
+            .map_err(|_| LiveError::Stopped)?;
+        Ok(receive)
     }
 
     /// Saves the plugin's state now, between blocks, and returns the stage
@@ -789,6 +847,22 @@ impl Worker {
         loop {
             loop {
                 match self.commands.try_recv() {
+                    Ok(Command::Parameters(reply)) => {
+                        let _ = reply.send(self.refresh_params());
+                    }
+                    Ok(Command::Editor(reply)) => {
+                        let result = match self.helper.as_mut() {
+                            Some(helper) => match helper.editor(self.close_timeout) {
+                                Ok(r) => r.map_err(LiveError::Unavailable),
+                                Err(fault) => {
+                                    self.fault(Fault::Helper(fault.clone()));
+                                    Err(LiveError::Helper(fault))
+                                }
+                            },
+                            None => Err(LiveError::Disabled),
+                        };
+                        let _ = reply.send(result);
+                    }
                     Ok(Command::SaveState(reply)) => {
                         let _ = reply.send(self.save_state());
                     }
@@ -1011,6 +1085,11 @@ impl Worker {
     }
 
     fn note_ends(&mut self, ends: &[NoteEnd]) {
+        // VST3 has no CLAP-style note-end callback. The processor owns
+        // release tails and the host can retire the ID after note-off.
+        if self.stage.plugin.backend == Backend::Vst3 {
+            self.voices.retain(|v| !v.released);
+        }
         for end in ends {
             if let Some(index) = self.voices.iter().position(|v| v.note_id == end.note_id) {
                 self.voices.remove(index);
@@ -1091,8 +1170,25 @@ impl Worker {
             .collect()
     }
 
+    fn refresh_params(&mut self) -> Result<Vec<Param>, LiveError> {
+        if self.stage.plugin.backend == Backend::Vst3 {
+            let helper = self.helper.as_mut().ok_or(LiveError::Disabled)?;
+            match helper.parameters(self.close_timeout) {
+                Ok(Ok(values)) => {
+                    self.params = values.into_iter().map(|p| (p.id, p.value)).collect()
+                }
+                Ok(Err(e)) => return Err(LiveError::Unavailable(e)),
+                Err(e) => {
+                    self.fault(Fault::Helper(e.clone()));
+                    return Err(LiveError::Helper(e));
+                }
+            }
+        }
+        Ok(self.current_params())
+    }
+
     fn save_state(&mut self) -> Result<Stage, LiveError> {
-        self.stage.params = self.current_params();
+        self.stage.params = self.refresh_params()?;
         let state = self.shared.state();
         let Some(helper) = self.helper.as_mut().filter(|_| state == LiveState::Running) else {
             return Err(if state == LiveState::Stopped {
@@ -1102,7 +1198,10 @@ impl Worker {
             });
         };
         match helper.save_state(self.close_timeout) {
-            Ok(Ok(state)) => {
+            Ok(Ok((state, dirty))) => {
+                if dirty {
+                    self.shared.editor_revision.fetch_add(1, RELAXED);
+                }
                 self.stage.state = state.map(Arc::from);
                 Ok(self.stage.clone())
             }
@@ -1134,7 +1233,9 @@ impl Worker {
     }
 
     fn stop(&mut self) -> Result<Stage, LiveError> {
-        self.stage.params = self.current_params();
+        if self.shared.state() == LiveState::Running {
+            self.stage.params = self.refresh_params()?;
+        }
         let running = self.shared.state() == LiveState::Running;
         self.shared.set_state(LiveState::Stopped);
         let Some(mut helper) = self.helper.take() else {

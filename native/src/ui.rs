@@ -315,6 +315,9 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     let midi = s.midi.clone();
     let midi_changed = midi::poll(s, &midi);
     let live_changed = live::poll(s);
+    if s.live.tracks_controller() {
+        tx.wake_after(Duration::from_millis(150));
+    }
     if live::wants_wake(s) {
         tx.wake_after(Duration::from_millis(10));
     }

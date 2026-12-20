@@ -85,6 +85,17 @@ pub fn save(root: &Path, program: Option<&Path>) -> Result<(), String> {
     write().map_err(|_| "Live-instrument helper is active in memory but could not be saved".into())
 }
 
+pub fn vst3(role: &str) -> Result<HelperCommand, String> {
+    let paths = Resolver::current().map_err(|e| e.to_string())?;
+    let program = paths
+        .resolve(Resource::Vst3, None)
+        .map_err(|e| e.to_string())?;
+    Ok(HelperCommand {
+        program,
+        args: vec![role.into()],
+    })
+}
+
 /// Saved preference > `BROWNNOTE_CLAP_LIVE_HELPER` > bounded executable-relative
 /// layout. A broken higher-priority path is an error, never another program.
 pub fn resolve(paths: &Resolver, root: Option<&Path>) -> Result<HelperCommand, String> {

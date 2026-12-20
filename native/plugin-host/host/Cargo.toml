@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "brownnote_plugin_host"
+path = "src/lib.rs"
+
 [dependencies]
 # CLAP headers and loader; the #96 probe originally validated this host shape.
 clap-sys = "=0.6.0"
