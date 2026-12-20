@@ -40,7 +40,16 @@ pub enum Cue {
     Panic,
 }
 
+/// One visual change per poll, independent of audio and display timing.
+#[derive(Clone, Copy)]
+enum Sweep {
+    Playhead,
+    Pan,
+    Meter,
+}
+
 pub struct State {
+    sweep: Option<(Sweep, u32)>,
     pub kit: Kit,
     pub output: Output,
     pub settings: [Settings; 16],
@@ -92,6 +101,7 @@ impl State {
     pub fn new(kit: Kit, output: Output, options: &Options) -> Self {
         let waves = std::array::from_fn(|i| bins(&kit.samples[i].data));
         Self {
+            sweep: None,
             kit,
             output,
             settings: std::array::from_fn(|i| Settings {
@@ -199,8 +209,38 @@ impl State {
         self.cues.insert(i, (at, cue));
     }
 
+    fn advance_sweep(&mut self) -> bool {
+        let Some((kind, step)) = self.sweep else {
+            return false;
+        };
+        // Leave a second cycle for runs that poll more often than they present.
+        if step == 240 {
+            self.sweep = None;
+            return true;
+        }
+        let next = step + 1;
+        self.sweep = Some((kind, next));
+        match kind {
+            Sweep::Playhead => {}
+            Sweep::Pan => {
+                // Traverse the 40 detents back and forth.
+                let detent = (next % 80).abs_diff(40);
+                crate::params::Param::Pan.set(self, detent as f32 * 0.05 - 1.0);
+            }
+            Sweep::Meter => {
+                // Raise the level from -48 dB to unity in 0.4 dB steps.
+                let db = ((step % 120) as f32 + 1.0) * 0.4 - 48.0;
+                self.meter.level = 10.0_f32.powf(db / 20.0);
+            }
+        }
+        true
+    }
+
     /// Playback position 0..1 of the selected pad's latest hit while its voice plays.
     pub fn playhead(&self) -> Option<f32> {
+        if let Some((Sweep::Playhead, step)) = self.sweep {
+            return Some((step % 121) as f32 / 120.0);
+        }
         let pad = self.selected;
         if self.counts[pad] == 0 {
             return None;
@@ -288,6 +328,10 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     let changed = failed || cued || counts != s.counts || s.meter.level != s.peak;
     s.counts = counts;
     s.peak = s.meter.level;
+    if s.advance_sweep() {
+        tx.wake_after(Duration::ZERO);
+        return true;
+    }
     let settling = s.settling(clock);
     if settling {
         // Lights, ripples and the meter step on the frame clock: ask for the next frame so they
@@ -312,6 +356,9 @@ fn hit(pad: usize, velocity: f32) -> Cue {
 /// The comparison scenes. Each starts at t = 0; capture times are in the capture script.
 pub const SCENES: &[Scene] = &[
     ("idle", |_| {}),
+    ("playhead", |s| s.sweep = Some((Sweep::Playhead, 0))),
+    ("pan", |s| s.sweep = Some((Sweep::Pan, 0))),
+    ("meter", |s| s.sweep = Some((Sweep::Meter, 0))),
     ("soft-hit", |s| s.cue(0.0, hit(5, 0.45))),
     ("hard-hit", |s| s.cue(0.0, hit(5, 1.0))),
     ("overlap", |s| {

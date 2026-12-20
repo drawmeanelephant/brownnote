@@ -30,6 +30,7 @@ struct Args {
     no_audio: bool,
     probe: bool,
     partial: bool,
+    report_damage: bool,
 }
 
 fn args(args: Vec<String>) -> Result<Args, String> {
@@ -39,6 +40,7 @@ fn args(args: Vec<String>) -> Result<Args, String> {
         no_audio: false,
         probe: false,
         partial: false,
+        report_damage: false,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -68,6 +70,7 @@ fn args(args: Vec<String>) -> Result<Args, String> {
             "--reduced-motion" => out.options.reduced_motion = true,
             "--lab" => out.options.view = View::Lab,
             "--partial-frames" => out.partial = true,
+            "--report-damage" => out.report_damage = true,
             "--probe" => out.probe = true,
             "--samples" => out.samples = value("--samples")?.into(),
             "--no-audio" => out.no_audio = true,
@@ -159,6 +162,17 @@ fn main() {
     })
     .init(move || State::new(kit, output, &options))
     .compositor(look);
+    let app = if args.report_damage {
+        app.on_frame_drawn(|rt| match rt.frame_damage().presented {
+            Some(rune::PresentedDamage::Rects(rects)) if !rects.is_empty() => {
+                println!("damage partial")
+            }
+            Some(rune::PresentedDamage::Whole(reason)) => println!("damage whole {reason}"),
+            _ => println!("damage empty"),
+        })
+    } else {
+        app
+    };
     if args.probe {
         app.on_frame_encoded(latency::frame).run();
     } else {

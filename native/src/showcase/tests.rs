@@ -486,3 +486,41 @@ fn look_switches_and_reduced_motion_change_the_skin_not_the_sound() {
     assert_eq!(rt.state.counts[5], 1, "lab pads play the instrument");
     assert_eq!(PADS[5].key, 'w');
 }
+
+#[test]
+fn damage_scenes_sweep_one_control_without_triggering_voices_then_settle() {
+    for scene in ["playhead", "pan", "meter"] {
+        let mut s = runtime().state;
+        let (_, start) = state::SCENES
+            .iter()
+            .find(|(name, _)| *name == scene)
+            .unwrap();
+        start(&mut s);
+        for step in 1..=120 {
+            assert!(state::poll(
+                &mut s,
+                f64::from(step) * FRAME,
+                &mut Tx::default()
+            ));
+            assert_eq!(s.counts, [0; 16]);
+            assert_eq!(
+                s.playhead(),
+                (scene == "playhead").then_some(step as f32 / 120.0)
+            );
+            assert_eq!(s.meter.level > 0.0, scene == "meter");
+            let pan = Param::Pan.get(&s);
+            if scene != "pan" {
+                assert_eq!(pan, 0.0);
+            } else if step == 40 || step == 120 {
+                assert_eq!(pan, -1.0);
+            } else if step == 80 {
+                assert_eq!(pan, 1.0);
+            }
+        }
+        for step in 121..=360 {
+            state::poll(&mut s, f64::from(step) * FRAME, &mut Tx::default());
+        }
+        assert!(s.playhead().is_none());
+        assert!(!state::poll(&mut s, 7.0, &mut Tx::default()));
+    }
+}

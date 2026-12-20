@@ -33,13 +33,14 @@ cargo run --release --bin brownnote-showcase -- --lab          # each effect alo
 | `--lab` | Opens the effect lab. **EFFECT LAB** in the header toggles it. |
 | `--only plastic,glow,ripple,metal,grain,glass` | Draws only these effect kinds, for isolating cost. |
 | `--partial-frames` | Enable the [desktop redraw experiment](#experimental-partial-frames-284). |
+| `--report-damage` | Prints each drawn frame’s damage mode and whole-frame fallback reason. Use separately from timing runs. |
 | `--probe` | Logs CPU and GPU frame timings, and in a window, input-to-submit times and pacing, to stderr. |
 | `--samples DIR`, `--no-audio` | As in the main app. |
 
 Rune's own flags work too, for example `--scene hard-hit --at 0.06 --snap out.png`,
 `--video out.mp4`, `--size 820x600`, `--scale 1`, and `--native --trace FILE --frames N`.
 Scenes: `idle`, `soft-hit`, `hard-hit`, `overlap`, `panic`, `focus`, `missing-samples`,
-`audio-failure`, `storm`, `performance` and `lab`.
+`audio-failure`, `storm`, `performance`, `lab` and the isolated `playhead`, `pan` and `meter` sweeps.
 
 Keys, velocity, choke, panic and parameter ranges match the main app: `1234` / `QWER` / `ASDF` /
 `ZXCV` hit at full velocity, a click hits louder higher on the pad, Esc panics. The knobs edit the
@@ -163,10 +164,15 @@ bleed. Grain uses window coordinates even when it covers the whole panel.
 Rune sets the pass-local `EffectSite::scissor` before calling the draw hook.
 `draw_layer_in` shifts the viewport for an isolated layer and leaves that
 scissor intact. The glass lens samples surrounding pixels. Its backdrop
-phase blurs a full source and we withhold `effects_unchanged` for the entire
-frame and the first local frame afterwards. Apply the same rule to any new
+phase gets a whole-frame source. Rune-fx expands the lens bounds by
+`3 × blur_px + 8` device pixels for its own blur passes. That margin alone
+cannot describe all lens sampling. We withhold `effects_unchanged` for the
+entire frame and the first local frame afterwards. Apply the same rule to any new
 nonlocal filter. Reduced-motion changes, a new device key and GPU release
-invalidate reuse. The two timestamp passes load and store without clearing.
+invalidate reuse. On release we discard the renderer, pending prewarm and
+probe timer. The next device gets new pipelines and timestamp resources.
+The two timestamp passes load and store without clearing. With no effect
+slots, the probe alone paints nothing and Rune can still retain the UI.
 The flag changes no input handler, audio callback or animation scheduling.
 
 To compare actual desktop pixels, run from `native/` on an unlocked display.
@@ -178,33 +184,49 @@ python3 scripts/showcase_damage.py
 ```
 
 The fixture moves a bright control through the glow and under a translucent
-panel, clears it, then repeats with glass. Static grain covers both sequences.
-The comparison requires byte-identical RGBA readbacks for the default,
-opt-in and forced-whole paths. It checks that the control actually moved and
-cleared and that Rune reported nonempty damage in the opt-in run.
+panel, clears it, repeats with glass, then removes the glass and repeats.
+Static grain covers all three sequences. All 21 RGBA readbacks matched
+byte for byte in default, opt-in, probed opt-in and forced-whole modes.
+The test checks that each move changes pixels, clearing restores the
+background, glass and its removal draw whole, and partial redraws occur
+both before glass and after recovery.
 
-On Apple M4, macOS 27.4, 1120×800 at 2×, the 14 frames matched in all
-three modes. The desktop timing script alternates three fresh release
-windows per mode, Bunker full with virtual audio. Values are medians of
-each run's first 120 frames, including launch. CPU covers update and encode.
-GPU covers the bracketed passes (38–39 timestamp samples per run). The
-scenes use the same timed cues, so display pacing can change which hits
-land inside the sample. These are mode comparisons including whole-frame
-fallbacks. The pixel test measures damage separately.
+The desktop timing script alternates three fresh release windows per mode
+on Apple M4, macOS 27.4, 1120×800 at 2×, Bunker full with virtual audio.
+Values are medians of each run's first 120 frames, including launch. CPU
+covers update and encode. GPU covers the bracketed passes
+(38–39 samples per run). A separate
+`--report-damage` run counts nonempty partial redraws in the first 120
+drawn frames. Reading the damage report walks the element tree, so we
+exclude that run from timings.
 
-| Scene | Mode | CPU p50 / p95 (ms) | GPU p50 / p95 (ms) |
-|---|---|---|---|
-| Performance | Full | 1.121 / 1.397 | 5.291 / 6.769 |
-| Performance | Partial | 1.118 / 1.561 | 4.952 / 6.401 |
-| Storm | Full | 1.274 / 1.472 | 6.889 / 12.568 |
-| Storm | Partial | 1.091 / 1.335 | 7.671 / 12.690 |
+The isolated scenes advance once per poll without triggering voices.
+The playhead traverses the waveform, pan steps through the knob's range
+in 0.05 increments, and the meter rises by 0.4 dB per step. These exercise
+the controls' rendering, excluding pointer processing. Performance and
+storm use timed pad hits, so display pacing can change which hits land
+inside the sample.
 
-Keep the switch opt-in. The lighter scene saved 0.34 ms at GPU p50 in this
-run, while the storm cost 0.78 ms more. Earlier runs under test load varied
-in direction. The measurements cover pad hits, overlapping ripples and meter
-updates. They do not isolate playheads or individual knob drags. The motion
-gate, keyboard, pointer, audio and layout tests passed. Fresh scene, tier
-and minimum-size sheets showed no visible clipping across the three looks.
+| Scene | CPU full p50 / p95 (ms) | CPU opt-in p50 / p95 (ms) | GPU full p50 / p95 (ms) | GPU opt-in p50 / p95 (ms) | Partial redraws / 120 |
+|---|---|---|---|---|---|
+| Pan | 1.069 / 1.208 | 1.297 / 1.631 | 5.126 / 6.589 | 0.495 / 0.864 | 115 |
+| Meter | 1.466 / 3.249 | 1.326 / 2.519 | 6.773 / 12.539 | 0.459 / 0.723 | 113 |
+| Playhead | 1.405 / 2.613 | 1.391 / 2.537 | 4.785 / 6.252 | 5.159 / 6.589 | 0 |
+| Performance | 1.529 / 2.769 | 1.286 / 1.665 | 5.075 / 6.318 | 5.597 / 6.602 | 3 |
+| Storm | 1.873 / 3.783 | 1.760 / 3.699 | 7.438 / 10.627 | 6.125 / 11.362 | 0 |
+
+**Keep partial frames opt-in.** Pan and meter updates cut GPU time sharply,
+but pan took more CPU time. Rune reported `layer` on 117 playhead and
+112 performance frames. This fallback covers layers that cannot render in
+place, including blur. The storm changed too many instances on 67 frames
+and reordered them on 50. The other three were startup frames. With no
+partial redraws in that diagnostic run, the lower storm GPU median alone
+does not establish a benefit. Timing varies with system load and pacing.
+
+The 18-recording motion gate and the keyboard, pointer, audio and layout
+tests passed. Reviewing the scene, compact, tier and minimum-size sheets
+from 144 fresh stills showed no visible clipping across the three looks.
+Those headless sheets check layout. The desktop readbacks check retention.
 
 ## Measurements
 
