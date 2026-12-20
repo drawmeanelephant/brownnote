@@ -17,7 +17,7 @@
 //! real FIFO durations (D14) and replay as a scheduled start plus a separately
 //! scheduled end on the mounted instrument; with no instrument they are
 //! counted as not sounded.
-use super::{State, caption, ink};
+use super::{State, caption, ink, live::CaptureOutcome};
 use brownnote_native::{
     engine::Command,
     output::Output,
@@ -380,38 +380,51 @@ fn finish(s: &mut State) {
         .takes
         .pass(pass.id)
         .map_or(0, |p| p.completed_notes().len());
-    let mut retained = false;
-    let mut discarded = false;
-    if notes == 0 {
-        let _ = s.takes.cancel(pass.id);
-        discarded = true;
-        t.notice = Some(reason(t, "nothing played, empty pass discarded".into()));
-    } else {
-        match s.takes.finish(pass.id) {
-            Ok(()) => {
-                retained = true;
-                t.notice = Some(reason(
-                    t,
-                    format!("take {} recorded: {notes} note(s)", pass.id.0),
-                ))
+    let end = app_nanos(s).clamp(pass.start + 1, pass.end);
+    let mut capture = |audio_only| {
+        s.live.finish_capture(
+            s.media.owned.as_ref(),
+            &mut s.assets,
+            &mut s.output,
+            pass.id,
+            pass.start..end,
+            audio_only,
+        )
+    };
+    let mut outcome = CaptureOutcome::Empty;
+    let result = s.takes.finish_or_retain_audio(pass.id, || {
+        outcome = capture(true);
+        outcome == CaptureOutcome::Retained
+    });
+    let t = &mut s.transport;
+    match result {
+        Ok(()) => {
+            let detail = if notes == 0 {
+                "audio-only".to_owned()
+            } else {
+                capture(false);
+                format!("{notes} note(s)")
+            };
+            t.notice = Some(reason(t, format!("take {} recorded: {detail}", pass.id.0)));
+        }
+        Err(TakesError::EmptyPass(_)) => {
+            if outcome == CaptureOutcome::Failed {
+                t.error =
+                    Some("Audio-only take could not be retained. See LIVE for details.".into());
+            } else {
+                t.notice = Some(reason(t, "nothing played, empty pass discarded".into()));
             }
-            Err(error) => {
-                let _ = s.takes.cancel(pass.id);
-                discarded = true;
-                t.error = Some(format!("Pass discarded: {error}"));
-            }
+        }
+        Err(error) => {
+            t.error = Some(format!("Pass discarded: {error}"));
         }
     }
     t.pass = None;
     t.held.clear();
     t.reason = None;
-    if discarded {
+    if result.is_err() {
+        let _ = s.takes.cancel(pass.id);
         super::live::cancel_take_capture(s, pass.id);
-    } else if retained {
-        // The pass window is what the live instrument played; an early stop
-        // trims at the stop time, a loop-end close keeps the full cycle.
-        let end = app_nanos(s).clamp(pass.start + 1, pass.end);
-        super::live::finish_take_capture(s, pass.id, pass.start, end);
     }
 }
 
@@ -895,16 +908,20 @@ pub fn status(s: &State) -> String {
             .filter(|note| !matches!(note.on().target, Target::Pad(_)))
             .map(|note| format!("{}ms", note.duration_nanos() / 1_000_000))
             .collect();
-        parts.push(format!(
-            "SEL T{}: {} NOTES{}",
-            take.id().0,
-            take.notes().len(),
-            if held.is_empty() {
-                String::new()
-            } else {
-                format!(" · HELD {}", held.join("/"))
-            }
-        ));
+        if take.notes().is_empty() && s.live.takes.contains_key(&take.id()) {
+            parts.insert(1, format!("T{} AUDIO ONLY", take.id().0));
+        } else {
+            parts.push(format!(
+                "SEL T{}: {} NOTES{}",
+                take.id().0,
+                take.notes().len(),
+                if held.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · HELD {}", held.join("/"))
+                }
+            ));
+        }
     }
     if let Some(error) = &t.error {
         parts.push(error.clone());

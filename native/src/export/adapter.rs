@@ -385,15 +385,18 @@ pub fn prepare(
                 });
             grouped.entry(key).or_default().push(id);
             live_parts.insert(part, asset);
+            let notes = if grouped.contains_key(&PartKey::LiveTakeNotes(take_id.0)) {
+                "Instrument notes have their own part, sample-timed and pinned to the plugin. \
+                 A destination without the plugin reports an unsupported mapping and uses the retained audio."
+            } else {
+                "No instrument notes accompany this clip."
+            };
             losses.push(FixtureLoss {
                 part,
                 asset,
                 detail: format!(
-                    "live instrument take audio baked from {}; this take's notes are exported in \
-                     their own part, sample-timed and pinned to that identity, and a destination \
-                     that cannot load the plugin reports them as an unsupported mapping with this \
-                     retained audio as the fallback; the project's opaque state is a recall record \
-                     for this plugin, not editable plugin state another host can reconstruct",
+                    "Live instrument take audio baked from {}. {notes} The project stores a \
+                     recall record, not editable plugin state for another host.",
                     live.describe()
                 ),
             });
