@@ -16,7 +16,7 @@ or [[guides/projects|saving and exporting a session]].
 
 The remaining hardware and release checks have no promised dates.
 This page separates the shipped controls from the tests still needed on
-physical devices. Last reviewed 19 December 2026.
+physical devices. Last reviewed 20 December 2026.
 
 ## What exists today
 
@@ -54,6 +54,11 @@ audio. It can:
 - Host one live CLAP instrument with saved parameters and opaque state,
   recall it when the project opens, and export the notes it recorded
   (#112, #171).
+- Host a live VST3 instrument on macOS with its native editor window
+  (#289, #291). Sound a plugin makes without sending notes to brownnote,
+  such as the Shitway piano demo, can be recorded as an audio-only take
+  and replayed after save and reopen without the plugin (#292).
+  Compatibility depends on the plugin and build.
 - Render pad sounds offline through CLAP effects and through the selected
   LADSPA effect as pad pedal stages, retaining the wet audio (#113, #114).
 - Export a DAW-neutral bundle of clips, MIDI notes, retained audio, and a
@@ -279,7 +284,12 @@ demonstration from G6.
 
 **Landed (#112, #113, #114, #171).** LADSPA pad rendering, CLAP effects,
 and a live CLAP instrument arrived in separately testable steps, and every
-step keeps project recall and export working.
+step keeps project recall and export working. The experimental macOS VST3
+host and audio-only takes landed afterward (#289, #291, #292). Its first
+hosted guest was the Shitway & Sons Concert Grand Simulator: a flood-damaged
+piano in a toilet. Its demo produced sound with zero MIDI notes sent, and
+the captured take survived save and reopen without the plugin. This was a
+real guest, not a broad compatibility test.
 
 ### M5. My external instruments join the session {#m5-external}
 
