@@ -38,6 +38,20 @@ class CatalogCliTests(unittest.TestCase):
                                    capture_output=True)
             self.assertEqual(plain.stdout.decode(), listing)
 
+    def test_audio_arguments_stay_literal_for_the_selected_bench(self):
+        with tempfile.TemporaryDirectory() as temp:
+            bench = Path(temp) / "selected bench"
+            bench.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" >&2\ncat\n")
+            bench.chmod(0o755)
+            values = ["--route", "/bin/false", "--pot", "A B:Gain=42",
+                      "--mix", "name; echo unexpected=1"]
+            result = subprocess.run(
+                [str(BIN), "--bench", str(bench), *values],
+                env=dict(os.environ, BROWNNOTE_BENCH="/bin/false"),
+                input=bytes(8), capture_output=True, check=True)
+            self.assertEqual(result.stdout, bytes(8))
+            self.assertEqual(result.stderr.decode().splitlines(), values)
+
     def test_non_regular_bench_is_rejected_before_catalog_read(self):
         with tempfile.TemporaryDirectory() as temp:
             fifo = Path(temp) / "bench"

@@ -340,11 +340,13 @@ static const char *resolve_bench(const char *flag)
 	return resolved;
 }
 
-static void exec_bench(char *const argv[])
+/* Select the executable only from resolve_bench(), independently of
+ * the argument vector containing user-supplied route, pot and mix values. */
+static void exec_bench(const char *bench, char *const argv[])
 {
 	setenv("BROWNNOTE_TRACE_ID", bn_trace_id(), 1);
-	execv(argv[0], argv);
-	fprintf(stderr, "brownnote: cannot exec %s: %s\n", argv[0],
+	execv(bench, argv);
+	fprintf(stderr, "brownnote: cannot exec %s: %s\n", bench,
 		strerror(errno));
 	_exit(127);
 }
@@ -652,10 +654,10 @@ static int pump_run(struct pump *pm, pid_t pid)
 }
 
 /*
- * Spawn the bench with argv (argv[0] = path) and pump audio through
+ * Spawn the resolved bench with argv and pump audio through
  * it.  Returns the bench's exit status.
  */
-static int run_bench(char **argv, struct pump *pm)
+static int run_bench(const char *bench, char **argv, struct pump *pm)
 {
 	int in_pipe[2], out_pipe[2], err_pipe[2];
 
@@ -685,7 +687,7 @@ static int run_bench(char **argv, struct pump *pm)
 		close(out_pipe[1]);
 		close(err_pipe[0]);
 		close(err_pipe[1]);
-		exec_bench(argv);
+		exec_bench(bench, argv);
 	}
 
 	close(in_pipe[0]);
@@ -697,7 +699,7 @@ static int run_bench(char **argv, struct pump *pm)
 	fcntl(out_pipe[0], F_SETFL, O_NONBLOCK);
 	fcntl(err_pipe[0], F_SETFL, O_NONBLOCK);
 
-	bn_log(BN_LOG_DEBUG, "spawn bench=%s pid=%ld", argv[0], (long)pid);
+	bn_log(BN_LOG_DEBUG, "spawn bench=%s pid=%ld", bench, (long)pid);
 
 	pm->bench_in = in_pipe[1];
 	pm->bench_out = out_pipe[0];
@@ -1171,7 +1173,7 @@ static int list_effects(const char *bench, bool json)
 			close(fd[1]);
 		}
 		char *args[] = {(char *)bench, "--list", NULL};
-		exec_bench(args);
+		exec_bench(bench, args);
 	}
 	bench_pid = pid;
 	char *document = NULL;
@@ -1355,7 +1357,7 @@ int main(int argc, char **argv)
 			mb_put(&pm.queue, head, got);
 		pm.in_fd = 0;
 		pm.out_fd = 1;
-		bench_status = run_bench(bargv, &pm);
+		bench_status = run_bench(bench, bargv, &pm);
 		bn_profile_phase("bench");
 		if (bench_status)
 			return bench_status;
@@ -1386,7 +1388,7 @@ int main(int argc, char **argv)
 	if (got)
 		wavsrc_feed(&pm, head, got, false);
 
-	bench_status = run_bench(bargv, &pm);
+	bench_status = run_bench(bench, bargv, &pm);
 	bn_profile_phase("bench");
 	if (bench_status)
 		return bench_status;
