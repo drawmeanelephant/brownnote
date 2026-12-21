@@ -31,7 +31,7 @@ The helper lives at `native/plugin-host/target/debug/brownnote-vst3` in a develo
 
 Choose **LOOP 8** for a longer pass. Press **REC** in Brownnote, then play the plugin’s on-screen keys or press **PLAY FÜR ELISE** in Shitway & Sons. Stop the demo and press **STOP** in Brownnote before the loop repeats. Press **PLAY** to hear the recording.
 
-If the plugin produces sound without sending notes to Brownnote, the selected take shows **AUDIO ONLY**. The project keeps the stereo recording. You can mute it or export it, but there are no individual notes to edit. A silent pass leaves earlier takes alone.
+If the plugin produces sound without sending notes to Brownnote, the selected take shows **AUDIO ONLY**. The project keeps the stereo recording, so it can replay after save and reopen even without the plugin. You can mute it or export it, but there are no individual notes to edit. A silent pass leaves earlier takes alone.
 
 ## Connect a MIDI keyboard
 
