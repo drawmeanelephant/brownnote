@@ -387,6 +387,17 @@ impl Resolver {
         brownnote: Option<&Path>,
         bench: Option<&Path>,
     ) -> Result<Command, PathError> {
+        let (binary, bench) = self.pedal_tools(brownnote, bench)?;
+        let mut command = Command::new(binary);
+        command.arg("--bench").arg(bench);
+        Ok(command)
+    }
+
+    pub(crate) fn pedal_tools(
+        &self,
+        brownnote: Option<&Path>,
+        bench: Option<&Path>,
+    ) -> Result<(PathBuf, PathBuf), PathError> {
         let binary = self.resolve(Resource::Brownnote, brownnote)?;
         let default_binary = brownnote.is_none_or(|p| p == Path::new(DEFAULT_BIN));
         let bench = if default_binary || bench.is_some() || self.environment.bench.is_some() {
@@ -394,9 +405,7 @@ impl Resolver {
         } else {
             self.selected(Resource::Bench, None)?
         };
-        let mut command = Command::new(binary);
-        command.arg("--bench").arg(bench);
-        Ok(command)
+        Ok((binary, bench))
     }
 }
 

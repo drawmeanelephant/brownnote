@@ -60,6 +60,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "catalog.h"
 #include "log.h"
 #include "wav.h"
 
@@ -111,7 +112,7 @@ static void usage(FILE *out)
 		"usage: brownnote [--effect NAME]... [--pot "
 		"EFFECT:POT=VALUE]...\n"
 		"                 [--mix EFFECT=VAL]... [--bench PATH] "
-		"[--list]\n"
+		"[--list [--json]]\n"
 		"\n"
 		"  --effect NAME   route an effect, in order given (aliases "
 		"accepted;\n"
@@ -120,6 +121,7 @@ static void usage(FILE *out)
 		"  --mix E=V       set a mix 0..120, passed to the bench "
 		"verbatim\n"
 		"  --bench PATH    bench binary to run\n"
+		"  --json          with --list, emit a versioned JSON catalog\n"
 		"  --list          list the effects the bench knows, from the "
 		"bench\n"
 		"\n"
@@ -1123,13 +1125,68 @@ static bool host_is_little_endian(void)
  */
 #define BARGV_MAX (1 + 6 * MAX_ARGS + 8)
 
+static void write_catalog(const char *document)
+{
+	if (!document)
+		die(EXIT_USAGE, "brownnote: invalid bench catalog");
+	if (fputs(document, stdout) == EOF || fflush(stdout))
+		die(EXIT_FAILURE, "brownnote: cannot write catalog");
+}
+
+static int list_effects(const char *bench, bool json)
+{
+	int fd[2];
+	if (json && pipe(fd))
+		die(EXIT_FAILURE, "brownnote: pipe: %s", strerror(errno));
+	pid_t pid = fork();
+	if (pid < 0)
+		die(EXIT_FAILURE, "brownnote: fork: %s", strerror(errno));
+	if (!pid) {
+		if (json) {
+			close(fd[0]);
+			if (dup2(fd[1], STDOUT_FILENO) < 0)
+				_exit(127);
+			close(fd[1]);
+		}
+		execl(bench, bench, "--list", (char *)NULL);
+		fprintf(stderr, "brownnote: cannot exec %s: %s\n", bench,
+			strerror(errno));
+		_exit(127);
+	}
+	bench_pid = pid;
+	char *document = NULL;
+	if (json) {
+		close(fd[1]);
+		FILE *listing = fdopen(fd[0], "r");
+		if (!listing)
+			die(EXIT_FAILURE, "brownnote: fdopen: %s",
+			    strerror(errno));
+		document = catalog_json(listing, bench);
+		fclose(listing);
+	}
+	int status;
+	while (waitpid(pid, &status, 0) < 0)
+		if (errno != EINTR)
+			die(EXIT_FAILURE, "brownnote: wait: %s",
+			    strerror(errno));
+	bench_pid = -1;
+	int code = WIFEXITED(status) ? WEXITSTATUS(status) : 127;
+	if (!json && bn_feature("alias-table"))
+		print_alias_table();
+	if (json && !code)
+		write_catalog(document);
+	free(document);
+	bn_profile_phase("list");
+	return code;
+}
+
 int main(int argc, char **argv)
 {
 	const char *bench_flag = NULL;
 	const char *routes[MAX_ARGS];
 	const char *pots[MAX_ARGS], *mixes[MAX_ARGS];
 	int argi = 1, n_routes = 0, n_pots = 0, n_mixes = 0;
-	bool want_list = false;
+	bool want_list = false, json = false;
 
 	bn_log_init();
 	bn_profile_begin();
@@ -1141,6 +1198,10 @@ int main(int argc, char **argv)
 		if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
 			usage(stdout);
 			return 0;
+		}
+		if (!strcmp(a, "--json")) {
+			json = true;
+			continue;
 		}
 		if (!strcmp(a, "--list")) {
 			want_list = true;
@@ -1189,6 +1250,8 @@ int main(int argc, char **argv)
 		die(EXIT_USAGE, "brownnote: unknown option %s (try --help)", a);
 	}
 
+	if (json && !want_list)
+		die(EXIT_USAGE, "brownnote: --json requires --list");
 	bn_profile_phase("args");
 	const char *bench = find_bench(bench_flag);
 	if (!bench)
@@ -1207,25 +1270,8 @@ int main(int argc, char **argv)
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
 
-	/*
-	 * --list: let the bench speak for itself, stdio inherited.
-	 */
-	if (want_list) {
-		pid_t pid = fork();
-		if (pid == 0) {
-			execl(bench, bench, "--list", (char *)NULL);
-			fprintf(stderr, "brownnote: cannot exec %s: %s\n",
-				bench, strerror(errno));
-			_exit(127);
-		}
-		int status;
-		while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
-			;
-		if (bn_feature("alias-table"))
-			print_alias_table();
-		bn_profile_phase("list");
-		return WIFEXITED(status) ? WEXITSTATUS(status) : 127;
-	}
+	if (want_list)
+		return list_effects(bench, json);
 
 	/* Peek at stdin to pick a mode. */
 	unsigned char head[4];

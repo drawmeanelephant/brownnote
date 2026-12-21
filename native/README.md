@@ -59,6 +59,15 @@ native/target/release/brownnote-native --list-pedals
 Without either of those the app plays exactly as before, and the PEDALS tab
 says what to build.
 
+Pedal render cache keys include the contents of the resolved `brownnote` CLI
+and GuitarPedal bench. Fingerprints are computed on the render worker and
+memoized until filesystem identity, size, or modification time changes. If a
+tool cannot be fingerprinted, the worker bypasses the cache. Replacing a tool during a session is detected on the next render when
+its filesystem metadata changes; restart the app after replacing a tool in
+place if the filesystem preserves all of that metadata. Existing project audio
+remains available across tool upgrades; a new render is requested explicitly
+from the pedal editor.
+
 ### Controls
 
 - **AUDIO OUTPUT** opens the device and configuration panel. Tab, arrow keys,

@@ -1018,6 +1018,42 @@ else
 fi
 
 # ------------------------------------------------------------------
+# (ag) optional catalog metadata generator fixture and escaping
+# ------------------------------------------------------------------
+if [ "$have_python" = 0 ]; then
+	skip "(ag) python3 missing"
+elif python3 tests/check_catalog_metadata.py \
+	>"$TMP/ag.out" 2>&1; then
+	ok "(ag) catalog metadata: fixture schema and malformed input"
+else
+	bad "(ag) catalog metadata: $(cat "$TMP/ag.out" 2>/dev/null)"
+fi
+
+# ------------------------------------------------------------------
+# (ah) audition helper behavior
+# ------------------------------------------------------------------
+if [ "$have_python" = 0 ]; then
+	skip "(ah) python3 missing"
+elif python3 tests/check_audition.py \
+	>"$TMP/ah.out" 2>&1; then
+	ok "(ah) audition helper: fixture-based export and validation"
+else
+	bad "(ah) audition helper: $(cat "$TMP/ah.out" 2>/dev/null)"
+fi
+
+# ------------------------------------------------------------------
+# (ai) JSON catalog: escaping, invalid listings, and actual bench
+# ------------------------------------------------------------------
+if [ "$have_python" = 0 ]; then
+	skip "(ai) python3 missing"
+elif python3 tests/check_catalog_cli.py \
+	>"$TMP/ai.out" 2>&1; then
+	ok "(ai) JSON catalog: fixtures and real bench"
+else
+	bad "(ai) JSON catalog: $(cat "$TMP/ai.out" 2>/dev/null)"
+fi
+
+# ------------------------------------------------------------------
 echo
 total=$((PASS + FAIL))
 if [ $FAIL -eq 0 ]; then

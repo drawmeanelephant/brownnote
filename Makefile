@@ -25,11 +25,14 @@ all: $(BIN)
 build:
 	@mkdir -p build
 
-$(BIN): build/brownnote.o build/wav.o build/log.o
+$(BIN): build/brownnote.o build/catalog.o build/wav.o build/log.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-build/brownnote.o: src/brownnote.c src/wav.h src/log.h | build
+build/brownnote.o: src/brownnote.c src/catalog.h src/wav.h src/log.h | build
 	$(CC) $(CFLAGS) -c -o $@ src/brownnote.c
+
+build/catalog.o: src/catalog.c src/catalog.h build/catalog_metadata.h | build
+	$(CC) $(CFLAGS) -Ibuild -c -o $@ src/catalog.c
 
 build/wav.o: src/wav.c src/wav.h | build
 	$(CC) $(CFLAGS) -c -o $@ src/wav.c
@@ -80,6 +83,22 @@ clean:
 
 presets: $(BIN)
 	scripts/presets.sh pack
+
+# Optional metadata is generated when the matching upstream schema exists.
+build/catalog_metadata.h: scripts/gen_catalog_metadata.py \
+		$(wildcard vendor/GuitarPedal/Validation/bench/gen/midi_schema.h) \
+		$(wildcard vendor/GuitarPedal/Validation/bench/bench) | build
+	@if test -f vendor/GuitarPedal/Validation/bench/gen/midi_schema.h && \
+		command -v $(PYTHON) >/dev/null && \
+			$(PYTHON) scripts/gen_catalog_metadata.py \
+			vendor/GuitarPedal/Validation/bench/gen/midi_schema.h $@ \
+			--bench vendor/GuitarPedal/Validation/bench/bench; then :; \
+	else \
+		printf '%s\n' 'static const struct catalog_metadata catalog_metadata[] = {{0}};' \
+			'static const uint64_t catalog_bench_hash = UINT64_C(0);' > $@; \
+	fi
+
+catalog-metadata: build/catalog_metadata.h
 
 studio: $(BIN)
 	python3 scripts/studio.py
@@ -297,4 +316,4 @@ hygiene: fmt-check check-todos check-large check-versions check-agents \
 	check-openapi check-secrets complexity dup
 	@echo "hygiene: ok"
 
-.PHONY: all test unit fuzz fuzz-libfuzzer sanitize clean presets studio studio-check dast native native-test native-render-timeout native-soundcraft-test native-plugin-host native-clap-effect-test native-plugin-workflow-test native-clap-live-test native-clap-live-cpal-test native-ladspa-plate-test native-ladspa-workflow-test fmt fmt-check fmt-check-c fmt-check-rust hooks setup check-todos check-large check-versions check-agents check-openapi check-secrets complexity complexity-c complexity-rust dup unused-deps coverage native-coverage sizes hygiene
+.PHONY: all test unit fuzz fuzz-libfuzzer sanitize clean presets catalog-metadata studio studio-check dast native native-test native-render-timeout native-soundcraft-test native-plugin-host native-clap-effect-test native-plugin-workflow-test native-clap-live-test native-clap-live-cpal-test native-ladspa-plate-test native-ladspa-workflow-test fmt fmt-check fmt-check-c fmt-check-rust hooks setup check-todos check-large check-versions check-agents check-openapi check-secrets complexity complexity-c complexity-rust dup unused-deps coverage native-coverage sizes hygiene

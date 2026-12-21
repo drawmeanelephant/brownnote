@@ -9,7 +9,7 @@ summary: Every flag, bench discovery order, and the exit-code contract.
 
 ```
 brownnote [--effect NAME]... [--pot EFFECT:POT=VALUE]...
-          [--mix EFFECT=VAL]... [--bench PATH] [--list]
+          [--mix EFFECT=VAL]... [--bench PATH] [--list [--json]]
 ```
 
 Input arrives on stdin and the processed result leaves on stdout, always in
@@ -25,6 +25,7 @@ brownnote does to each.
 | `--mix E=V` | set an effect's mix 0..120 (repeatable) |
 | `--bench PATH` | bench binary to run (see discovery below) |
 | `--list` | list the effects and pots, straight from the bench |
+| `--list --json` | emit version 1 JSON with effects in bench order, mix laws, always-on flags and raw pot settings. Optional metadata supplies enum labels or physical ranges for matching builds. |
 
 `--effect` accepts [[reference/effects|aliases]] and exact GuitarPedal effect
 names; anything else goes to the bench's own matcher, which is
