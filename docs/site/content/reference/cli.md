@@ -41,6 +41,10 @@ The bench is located by, in order:
 3. `vendor/GuitarPedal/Validation/bench/bench` relative to the working
    directory or to the brownnote executable.
 
+Choose a trusted executable, since even `--list` runs the selected bench.
+Brownnote resolves symlinks and requires a regular executable file. A missing
+or unusable explicit path exits with code 127.
+
 ## Exit codes
 
 | Code | Meaning |

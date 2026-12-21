@@ -317,6 +317,38 @@ static const char *find_bench(const char *flag)
 	return NULL;
 }
 
+/* Both audio and catalog mode run a local executable chosen by the caller.
+ * Resolve symlinks once and reject special files before any catalog read. */
+static const char *resolve_bench(const char *flag)
+{
+	static char resolved[PATH_MAX];
+	const char *path = find_bench(flag);
+	struct stat st;
+
+	if (!path)
+		die(EXIT_USAGE, "brownnote: no bench binary found "
+				"(--bench PATH, BROWNNOTE_BENCH, or "
+				"vendor/GuitarPedal/Validation/bench/bench)");
+	if (!realpath(path, resolved) || stat(resolved, &st))
+		die(127, "brownnote: cannot exec %s: %s", path,
+		    strerror(errno));
+	if (!S_ISREG(st.st_mode))
+		die(127, "brownnote: cannot exec %s: not a regular file", path);
+	if (access(resolved, X_OK))
+		die(127, "brownnote: cannot exec %s: %s", path,
+		    strerror(errno));
+	return resolved;
+}
+
+static void exec_bench(char *const argv[])
+{
+	setenv("BROWNNOTE_TRACE_ID", bn_trace_id(), 1);
+	execv(argv[0], argv);
+	fprintf(stderr, "brownnote: cannot exec %s: %s\n", argv[0],
+		strerror(errno));
+	_exit(127);
+}
+
 /*
  * The pump.  Copies bytes to the bench's stdin and from its stdout
  * and stderr as the pipes become ready, which is the only shape that
@@ -653,17 +685,7 @@ static int run_bench(char **argv, struct pump *pm)
 		close(out_pipe[1]);
 		close(err_pipe[0]);
 		close(err_pipe[1]);
-		/* One correlation id across both processes of a run. */
-		setenv("BROWNNOTE_TRACE_ID", bn_trace_id(), 1);
-		execv(argv[0], argv);
-		/*
-		 * fd 2 is the err pipe here, so this reaches the user
-		 * through the pump's stderr relay: a typo'd --bench or
-		 * BROWNNOTE_BENCH used to die as a silent 127.
-		 */
-		fprintf(stderr, "brownnote: cannot exec %s: %s\n", argv[0],
-			strerror(errno));
-		_exit(127);
+		exec_bench(argv);
 	}
 
 	close(in_pipe[0]);
@@ -1148,10 +1170,8 @@ static int list_effects(const char *bench, bool json)
 				_exit(127);
 			close(fd[1]);
 		}
-		execl(bench, bench, "--list", (char *)NULL);
-		fprintf(stderr, "brownnote: cannot exec %s: %s\n", bench,
-			strerror(errno));
-		_exit(127);
+		char *args[] = {(char *)bench, "--list", NULL};
+		exec_bench(args);
 	}
 	bench_pid = pid;
 	char *document = NULL;
@@ -1253,11 +1273,7 @@ int main(int argc, char **argv)
 	if (json && !want_list)
 		die(EXIT_USAGE, "brownnote: --json requires --list");
 	bn_profile_phase("args");
-	const char *bench = find_bench(bench_flag);
-	if (!bench)
-		die(EXIT_USAGE, "brownnote: no bench binary found "
-				"(--bench PATH, BROWNNOTE_BENCH, or "
-				"vendor/GuitarPedal/Validation/bench/bench)");
+	const char *bench = resolve_bench(bench_flag);
 	bn_profile_phase("resolve");
 	bn_log(BN_LOG_DEBUG, "bench=%s trace=%s", bench, bn_trace_id());
 

@@ -149,6 +149,7 @@ def bounded_run(command, source, timeout):
                     try:
                         os.killpg(process.pid, signal.SIGKILL)
                     except ProcessLookupError:
+                        # The whole process group exited before killpg ran.
                         pass
     return process.returncode, bytes(stdout), bytes(stderr), failure, time.monotonic() - start
 

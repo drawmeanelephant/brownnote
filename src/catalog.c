@@ -1,5 +1,8 @@
 #include "catalog.h"
+#include <fcntl.h>
 #include <stdbool.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,9 +19,20 @@ static bool matches_build(const char *path)
 {
 	if (!catalog_bench_hash)
 		return false;
-	FILE *file = fopen(path, "rb");
-	if (!file)
+	/* A replacement between discovery and open must not block on a FIFO. */
+	int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
 		return false;
+	struct stat st;
+	if (fstat(fd, &st) || !S_ISREG(st.st_mode)) {
+		close(fd);
+		return false;
+	}
+	FILE *file = fdopen(fd, "rb");
+	if (!file) {
+		close(fd);
+		return false;
+	}
 	uint64_t hash = UINT64_C(14695981039346656037);
 	int ch;
 	while ((ch = fgetc(file)) != EOF) {
@@ -55,7 +69,7 @@ static char *trim(char *s)
 	return s;
 }
 
-static bool heading(FILE *out, char *line, char *effect)
+static bool heading(FILE *out, char *line, char *effect, size_t capacity)
 {
 	char *mix = strstr(line, " [mix: ");
 	if (!mix || line[strlen(line) - 1] != ']')
@@ -71,8 +85,8 @@ static bool heading(FILE *out, char *line, char *effect)
 		*always = 0;
 	else
 		always = NULL;
-	strcpy(effect, trim(line));
-	if (!*effect)
+	int length = snprintf(effect, capacity, "%s", trim(line));
+	if (length <= 0 || (size_t)length >= capacity)
 		return false;
 	fputs("{\"name\":", out);
 	quoted(out, effect);
@@ -128,7 +142,7 @@ static bool parse_listing(FILE *in, FILE *out, bool enrich)
 		if (!pot) {
 			if (*effect)
 				fputs("]},", out);
-			if (!heading(out, text, effect))
+			if (!heading(out, text, effect, sizeof(effect)))
 				return false;
 			have_pot = false;
 		} else {

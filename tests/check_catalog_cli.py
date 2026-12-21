@@ -2,6 +2,7 @@
 """Exercise brownnote --list --json against fake and real benches."""
 
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -36,6 +37,33 @@ class CatalogCliTests(unittest.TestCase):
             plain = subprocess.run([str(BIN), "--bench", str(bench), "--list"],
                                    capture_output=True)
             self.assertEqual(plain.stdout.decode(), listing)
+
+    def test_non_regular_bench_is_rejected_before_catalog_read(self):
+        with tempfile.TemporaryDirectory() as temp:
+            fifo = Path(temp) / "bench"
+            os.mkfifo(fifo, 0o700)
+            for path in (temp, str(fifo)):
+                for flags in (["--bench", path], []):
+                    result = subprocess.run(
+                        [str(BIN), *flags, "--list", "--json"],
+                        env=dict(os.environ, BROWNNOTE_BENCH=path),
+                        capture_output=True, timeout=3)
+                    self.assertEqual(result.returncode, 127)
+                    self.assertIn(b"not a regular file", result.stderr)
+                    self.assertEqual(result.stdout, b"")
+
+    def test_long_name_is_preserved_or_rejected_without_truncation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for length in (4000, 4096):
+                name = "a" * length
+                bench = self.bench(temp, name + " [mix: none]\n")
+                result = subprocess.run([str(BIN), "--bench", str(bench),
+                                         "--list", "--json"], capture_output=True)
+                if length == 4000:
+                    self.assertEqual(json.loads(result.stdout)["effects"][0]["name"], name)
+                else:
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, b"")
 
     def test_other_bench_cannot_inherit_enum_labels(self):
         listing = ("Settings  (always runs) [mix: none]\n"
