@@ -55,7 +55,7 @@ you supply. Without it the pads play dry and the app says why.
 
 ```
 brownnote [--effect NAME]... [--pot EFFECT:POT=VALUE]...
-          [--mix EFFECT=VAL]... [--bench PATH] [--list]
+          [--mix EFFECT=VAL]... [--bench PATH] [--list [--json]]
 ```
 
 | Flag | Meaning |
@@ -65,6 +65,7 @@ brownnote [--effect NAME]... [--pot EFFECT:POT=VALUE]...
 | `--mix E=V` | set an effect's mix 0..120 (repeatable) |
 | `--bench PATH` | bench binary to run (see discovery below) |
 | `--list` | list the effects and pots, straight from the bench |
+| `--list --json` | return the bench catalog as versioned JSON |
 
 `--effect` accepts aliases (below) and exact GuitarPedal effect names;
 anything else goes to the bench's own matcher, which is case-insensitive,
@@ -73,6 +74,18 @@ cannot resolve a name. The bench is discovered by: `--bench` flag, then
 `BROWNNOTE_BENCH` in the environment, then
 `vendor/GuitarPedal/Validation/bench/bench` relative to the working
 directory or to the brownnote executable.
+
+`--list --json` emits schema version 1 with effects in bench order. Names,
+always-on status, mix law, pot defaults, ranges, and units come from the
+running bench. When the bench binary matches this checkout's built bench,
+compatible controls may also include upstream `curve`, physical `min` and
+`max`, or an `enum` array under `metadata`. The enum length must agree with
+the bench's raw range before labels are included. Metadata is optional; a
+missing or stale upstream schema leaves the bench catalog usable. Plain
+`--list` keeps the bench's original text output.
+
+To hear each routable effect or compare two builds, generate a local
+[pedal audition report](docs/pedal-audition.md) with `python3 scripts/audition.py`.
 
 ### Input modes
 

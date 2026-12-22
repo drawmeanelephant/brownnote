@@ -6,13 +6,14 @@ use crate::{
     kit::{self, KitError},
 };
 use std::{
+    collections::HashMap,
     fmt,
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Arc,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
+    sync::{Arc, Mutex, OnceLock},
     thread,
     time::{Duration, Instant, SystemTime},
 };
@@ -191,9 +192,11 @@ impl Fnv {
     }
 }
 
-pub fn cache_key(job: &RenderJob, argv: &[String]) -> u64 {
+fn cache_key_with_tools(job: &RenderJob, argv: &[String], cli: u64, bench: u64) -> u64 {
     let mut hash = Fnv::new();
-    hash.write(b"brownnote-native-pedal-render-v1");
+    hash.write(b"brownnote-native-pedal-render-v2");
+    hash.write(&cli.to_le_bytes());
+    hash.write(&bench.to_le_bytes());
     hash.write(job.catalog.source.as_bytes());
     hash.write(&job.source.rate.to_le_bytes());
     for value in job.source.data.iter() {
@@ -205,6 +208,69 @@ pub fn cache_key(job: &RenderJob, argv: &[String]) -> u64 {
         hash.write(&[0]);
     }
     hash.finish()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct FileStamp(PathBuf, u64, u64, u64, u128, i128);
+
+static TOOL_FINGERPRINTS: OnceLock<Mutex<HashMap<FileStamp, u64>>> = OnceLock::new();
+
+/// Hash tool bytes once per filesystem identity. Unix inode/device plus size
+/// and mtime catch atomic swaps and ordinary in-place rebuilds without reading
+/// executables on every knob edit.
+fn tool_fingerprint(path: &Path) -> Result<u64, RenderError> {
+    let metadata =
+        fs::metadata(path).map_err(|e| RenderError::Io(format!("{}: {e}", path.display())))?;
+    if !metadata.is_file() {
+        return Err(RenderError::Io(format!("{} is not a file", path.display())));
+    }
+    #[cfg(unix)]
+    let (device, inode, changed) = {
+        use std::os::unix::fs::MetadataExt;
+        (
+            metadata.dev(),
+            metadata.ino(),
+            i128::from(metadata.ctime()) * 1_000_000_000 + i128::from(metadata.ctime_nsec()),
+        )
+    };
+    #[cfg(not(unix))]
+    let (device, inode, changed) = (0, 0, 0);
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let stamp = FileStamp(
+        path.to_path_buf(),
+        device,
+        inode,
+        metadata.len(),
+        modified,
+        changed,
+    );
+    let cache = TOOL_FINGERPRINTS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(value) = cache
+        .lock()
+        .map_err(|_| RenderError::Io("tool fingerprint cache poisoned".into()))?
+        .get(&stamp)
+        .copied()
+    {
+        return Ok(value);
+    }
+    let bytes = fs::read(path).map_err(|e| RenderError::Io(format!("{}: {e}", path.display())))?;
+    let mut hash = Fnv::new();
+    hash.write(&bytes);
+    let value = hash.finish();
+    let mut entries = cache
+        .lock()
+        .map_err(|_| RenderError::Io("tool fingerprint cache poisoned".into()))?;
+    entries.retain(|key, _| key.0 != path);
+    entries.insert(stamp, value);
+    Ok(value)
+}
+
+fn tool_identities(cli: &Path, bench: &Path) -> Option<(u64, u64)> {
+    Some((tool_fingerprint(cli).ok()?, tool_fingerprint(bench).ok()?))
 }
 
 fn clipped(stderr: &str) -> Option<u64> {
@@ -344,19 +410,41 @@ static TEMP: AtomicU64 = AtomicU64::new(0);
 /// Render `job.chain` on `job.source`. Blocking; the UI calls this off its
 /// thread. Identical jobs hit the cache instead of running brownnote.
 pub fn render(job: &RenderJob) -> Result<Rendered, RenderError> {
+    render_with_bench(job, None)
+}
+
+fn render_with_bench(
+    job: &RenderJob,
+    explicit_bench: Option<&Path>,
+) -> Result<Rendered, RenderError> {
     validate(&job.chain, &job.catalog).map_err(RenderError::Invalid)?;
+    let (cli, bench) = crate::paths::Resolver::current()
+        .and_then(|paths| paths.pedal_tools(Some(&job.brownnote), explicit_bench))
+        .map_err(|error| {
+            if error.resource == crate::paths::Resource::Brownnote
+                && error.kind == crate::paths::PathErrorKind::Missing
+            {
+                RenderError::NotFound(error.path.clone().unwrap_or_else(|| job.brownnote.clone()))
+            } else {
+                RenderError::Path(error)
+            }
+        })?;
+
     let cache = crate::paths::Resolver::current()
         .and_then(|paths| paths.resolve(crate::paths::Resource::Cache, Some(&job.cache)))
         .map_err(RenderError::Path)?;
     let args = argv(&job.chain);
-    let key = cache_key(job, &args);
+    let identities = tool_identities(&cli, &bench);
+    let key = identities.map(|(cli, bench)| cache_key_with_tools(job, &args, cli, bench));
+    let key = key.unwrap_or_else(|| TEMP.fetch_add(1, Relaxed));
     let cache_file = cache.join(format!("{key:016x}.wav"));
     // The bench writes the source plus the tail, which is longer than the
     // 30-second kit limit once a source is long in its own right.
     let limit = job.source.data.len() + tail_frames(job.source.rate);
 
     // A cache entry that fails to load is a miss; the atomic replace fixes it.
-    if cache_file.is_file()
+    if identities.is_some()
+        && cache_file.is_file()
         && let Ok(sample) = kit::load_wav_max(&cache_file, |_| limit as u64)
     {
         return Ok(Rendered {
@@ -371,7 +459,9 @@ pub fn render(job: &RenderJob) -> Result<Rendered, RenderError> {
     let input = cache.join(format!("{stem}.in.wav"));
     let temp = cache.join(format!("{stem}.tmp"));
 
-    let result = run(job, &args, &input, &temp);
+    let mut command = Command::new(&cli);
+    command.arg("--bench").arg(&bench);
+    let result = run(job, command, &args, &input, &temp);
     let _ = fs::remove_file(&input);
     let (sample, clipped) = match result {
         Ok(rendered) => rendered,
@@ -380,6 +470,14 @@ pub fn render(job: &RenderJob) -> Result<Rendered, RenderError> {
             return Err(error);
         }
     };
+    if identities.is_none() || tool_identities(&cli, &bench) != identities {
+        let _ = fs::remove_file(&temp);
+        return Ok(Rendered {
+            sample,
+            cached: false,
+            clipped,
+        });
+    }
     fs::rename(&temp, &cache_file).map_err(|error| {
         let _ = fs::remove_file(&temp);
         RenderError::Io(format!("{}: {error}", cache_file.display()))
@@ -395,6 +493,7 @@ pub fn render(job: &RenderJob) -> Result<Rendered, RenderError> {
 
 fn run(
     job: &RenderJob,
+    mut command: Command,
     args: &[String],
     input: &Path,
     temp: &Path,
@@ -404,17 +503,6 @@ fn run(
         .map_err(|error| RenderError::Io(format!("{}: {error}", input.display())))?;
     let stdout = File::create(temp)
         .map_err(|error| RenderError::Io(format!("{}: {error}", temp.display())))?;
-    let mut command = crate::paths::Resolver::current()
-        .and_then(|paths| paths.pedal_command(Some(&job.brownnote), None))
-        .map_err(|error| {
-            if error.resource == crate::paths::Resource::Brownnote
-                && error.kind == crate::paths::PathErrorKind::Missing
-            {
-                RenderError::NotFound(error.path.clone().unwrap_or_else(|| job.brownnote.clone()))
-            } else {
-                RenderError::Path(error)
-            }
-        })?;
     let mut child = command
         .args(args)
         .stdin(Stdio::from(stdin))

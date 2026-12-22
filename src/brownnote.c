@@ -60,6 +60,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "catalog.h"
 #include "log.h"
 #include "wav.h"
 
@@ -111,7 +112,7 @@ static void usage(FILE *out)
 		"usage: brownnote [--effect NAME]... [--pot "
 		"EFFECT:POT=VALUE]...\n"
 		"                 [--mix EFFECT=VAL]... [--bench PATH] "
-		"[--list]\n"
+		"[--list [--json]]\n"
 		"\n"
 		"  --effect NAME   route an effect, in order given (aliases "
 		"accepted;\n"
@@ -120,6 +121,7 @@ static void usage(FILE *out)
 		"  --mix E=V       set a mix 0..120, passed to the bench "
 		"verbatim\n"
 		"  --bench PATH    bench binary to run\n"
+		"  --json          with --list, emit a versioned JSON catalog\n"
 		"  --list          list the effects the bench knows, from the "
 		"bench\n"
 		"\n"
@@ -313,6 +315,40 @@ static const char *find_bench(const char *flag)
 	}
 #endif
 	return NULL;
+}
+
+/* Both audio and catalog mode run a local executable chosen by the caller.
+ * Resolve symlinks once and reject special files before any catalog read. */
+static const char *resolve_bench(const char *flag)
+{
+	static char resolved[PATH_MAX];
+	const char *path = find_bench(flag);
+	struct stat st;
+
+	if (!path)
+		die(EXIT_USAGE, "brownnote: no bench binary found "
+				"(--bench PATH, BROWNNOTE_BENCH, or "
+				"vendor/GuitarPedal/Validation/bench/bench)");
+	if (!realpath(path, resolved) || stat(resolved, &st))
+		die(127, "brownnote: cannot exec %s: %s", path,
+		    strerror(errno));
+	if (!S_ISREG(st.st_mode))
+		die(127, "brownnote: cannot exec %s: not a regular file", path);
+	if (access(resolved, X_OK))
+		die(127, "brownnote: cannot exec %s: %s", path,
+		    strerror(errno));
+	return resolved;
+}
+
+/* Select the executable only from resolve_bench(), independently of
+ * the argument vector containing user-supplied route, pot and mix values. */
+static void exec_bench(const char *bench, char *const argv[])
+{
+	setenv("BROWNNOTE_TRACE_ID", bn_trace_id(), 1);
+	execv(bench, argv);
+	fprintf(stderr, "brownnote: cannot exec %s: %s\n", bench,
+		strerror(errno));
+	_exit(127);
 }
 
 /*
@@ -618,10 +654,10 @@ static int pump_run(struct pump *pm, pid_t pid)
 }
 
 /*
- * Spawn the bench with argv (argv[0] = path) and pump audio through
+ * Spawn the resolved bench with argv and pump audio through
  * it.  Returns the bench's exit status.
  */
-static int run_bench(char **argv, struct pump *pm)
+static int run_bench(const char *bench, char **argv, struct pump *pm)
 {
 	int in_pipe[2], out_pipe[2], err_pipe[2];
 
@@ -651,17 +687,7 @@ static int run_bench(char **argv, struct pump *pm)
 		close(out_pipe[1]);
 		close(err_pipe[0]);
 		close(err_pipe[1]);
-		/* One correlation id across both processes of a run. */
-		setenv("BROWNNOTE_TRACE_ID", bn_trace_id(), 1);
-		execv(argv[0], argv);
-		/*
-		 * fd 2 is the err pipe here, so this reaches the user
-		 * through the pump's stderr relay: a typo'd --bench or
-		 * BROWNNOTE_BENCH used to die as a silent 127.
-		 */
-		fprintf(stderr, "brownnote: cannot exec %s: %s\n", argv[0],
-			strerror(errno));
-		_exit(127);
+		exec_bench(bench, argv);
 	}
 
 	close(in_pipe[0]);
@@ -673,7 +699,7 @@ static int run_bench(char **argv, struct pump *pm)
 	fcntl(out_pipe[0], F_SETFL, O_NONBLOCK);
 	fcntl(err_pipe[0], F_SETFL, O_NONBLOCK);
 
-	bn_log(BN_LOG_DEBUG, "spawn bench=%s pid=%ld", argv[0], (long)pid);
+	bn_log(BN_LOG_DEBUG, "spawn bench=%s pid=%ld", bench, (long)pid);
 
 	pm->bench_in = in_pipe[1];
 	pm->bench_out = out_pipe[0];
@@ -1123,13 +1149,66 @@ static bool host_is_little_endian(void)
  */
 #define BARGV_MAX (1 + 6 * MAX_ARGS + 8)
 
+static void write_catalog(const char *document)
+{
+	if (!document)
+		die(EXIT_USAGE, "brownnote: invalid bench catalog");
+	if (fputs(document, stdout) == EOF || fflush(stdout))
+		die(EXIT_FAILURE, "brownnote: cannot write catalog");
+}
+
+static int list_effects(const char *bench, bool json)
+{
+	int fd[2];
+	if (json && pipe(fd))
+		die(EXIT_FAILURE, "brownnote: pipe: %s", strerror(errno));
+	pid_t pid = fork();
+	if (pid < 0)
+		die(EXIT_FAILURE, "brownnote: fork: %s", strerror(errno));
+	if (!pid) {
+		if (json) {
+			close(fd[0]);
+			if (dup2(fd[1], STDOUT_FILENO) < 0)
+				_exit(127);
+			close(fd[1]);
+		}
+		char *args[] = {(char *)bench, "--list", NULL};
+		exec_bench(bench, args);
+	}
+	bench_pid = pid;
+	char *document = NULL;
+	if (json) {
+		close(fd[1]);
+		FILE *listing = fdopen(fd[0], "r");
+		if (!listing)
+			die(EXIT_FAILURE, "brownnote: fdopen: %s",
+			    strerror(errno));
+		document = catalog_json(listing, bench);
+		fclose(listing);
+	}
+	int status;
+	while (waitpid(pid, &status, 0) < 0)
+		if (errno != EINTR)
+			die(EXIT_FAILURE, "brownnote: wait: %s",
+			    strerror(errno));
+	bench_pid = -1;
+	int code = WIFEXITED(status) ? WEXITSTATUS(status) : 127;
+	if (!json && bn_feature("alias-table"))
+		print_alias_table();
+	if (json && !code)
+		write_catalog(document);
+	free(document);
+	bn_profile_phase("list");
+	return code;
+}
+
 int main(int argc, char **argv)
 {
 	const char *bench_flag = NULL;
 	const char *routes[MAX_ARGS];
 	const char *pots[MAX_ARGS], *mixes[MAX_ARGS];
 	int argi = 1, n_routes = 0, n_pots = 0, n_mixes = 0;
-	bool want_list = false;
+	bool want_list = false, json = false;
 
 	bn_log_init();
 	bn_profile_begin();
@@ -1141,6 +1220,10 @@ int main(int argc, char **argv)
 		if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
 			usage(stdout);
 			return 0;
+		}
+		if (!strcmp(a, "--json")) {
+			json = true;
+			continue;
 		}
 		if (!strcmp(a, "--list")) {
 			want_list = true;
@@ -1189,12 +1272,10 @@ int main(int argc, char **argv)
 		die(EXIT_USAGE, "brownnote: unknown option %s (try --help)", a);
 	}
 
+	if (json && !want_list)
+		die(EXIT_USAGE, "brownnote: --json requires --list");
 	bn_profile_phase("args");
-	const char *bench = find_bench(bench_flag);
-	if (!bench)
-		die(EXIT_USAGE, "brownnote: no bench binary found "
-				"(--bench PATH, BROWNNOTE_BENCH, or "
-				"vendor/GuitarPedal/Validation/bench/bench)");
+	const char *bench = resolve_bench(bench_flag);
 	bn_profile_phase("resolve");
 	bn_log(BN_LOG_DEBUG, "bench=%s trace=%s", bench, bn_trace_id());
 
@@ -1207,25 +1288,8 @@ int main(int argc, char **argv)
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
 
-	/*
-	 * --list: let the bench speak for itself, stdio inherited.
-	 */
-	if (want_list) {
-		pid_t pid = fork();
-		if (pid == 0) {
-			execl(bench, bench, "--list", (char *)NULL);
-			fprintf(stderr, "brownnote: cannot exec %s: %s\n",
-				bench, strerror(errno));
-			_exit(127);
-		}
-		int status;
-		while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
-			;
-		if (bn_feature("alias-table"))
-			print_alias_table();
-		bn_profile_phase("list");
-		return WIFEXITED(status) ? WEXITSTATUS(status) : 127;
-	}
+	if (want_list)
+		return list_effects(bench, json);
 
 	/* Peek at stdin to pick a mode. */
 	unsigned char head[4];
@@ -1293,7 +1357,7 @@ int main(int argc, char **argv)
 			mb_put(&pm.queue, head, got);
 		pm.in_fd = 0;
 		pm.out_fd = 1;
-		bench_status = run_bench(bargv, &pm);
+		bench_status = run_bench(bench, bargv, &pm);
 		bn_profile_phase("bench");
 		if (bench_status)
 			return bench_status;
@@ -1324,7 +1388,7 @@ int main(int argc, char **argv)
 	if (got)
 		wavsrc_feed(&pm, head, got, false);
 
-	bench_status = run_bench(bargv, &pm);
+	bench_status = run_bench(bench, bargv, &pm);
 	bn_profile_phase("bench");
 	if (bench_status)
 		return bench_status;

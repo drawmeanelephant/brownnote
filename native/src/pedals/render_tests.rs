@@ -193,7 +193,7 @@ fn a_passthrough_render_trims_the_tail_and_then_hits_the_cache() {
         )
     };
 
-    let first = render(&make()).unwrap();
+    let first = render_with_bench(&make(), Some(&bin)).unwrap();
     assert!(!first.cached);
     assert_eq!(first.clipped, None);
     assert_eq!(first.sample.rate, 44_100);
@@ -204,7 +204,7 @@ fn a_passthrough_render_trims_the_tail_and_then_hits_the_cache() {
     assert_eq!(runs(&dir), 1);
     assert_eq!(wav_files(&cache).len(), 1);
 
-    let second = render(&make()).unwrap();
+    let second = render_with_bench(&make(), Some(&bin)).unwrap();
     assert!(second.cached);
     assert_eq!(runs(&dir), 1, "the cached call ran brownnote again");
     assert_eq!(second.sample.data.len(), source.data.len());
@@ -357,13 +357,16 @@ fn eviction_leaves_recordings_it_does_not_own_alone() {
     }
     fs::write(cache.join("keep.txt"), b"x").unwrap();
 
-    render(&job(
-        &bin,
-        &cache,
-        chain(&[stage("Reverb", &[], None)]),
-        source(),
-        catalog(),
-    ))
+    render_with_bench(
+        &job(
+            &bin,
+            &cache,
+            chain(&[stage("Reverb", &[], None)]),
+            source(),
+            catalog(),
+        ),
+        Some(&bin),
+    )
     .unwrap();
 
     for i in 0..257 {
@@ -397,13 +400,16 @@ fn eviction_keeps_the_newest_256_cache_entries() {
             .unwrap();
     }
 
-    render(&job(
-        &bin,
-        &cache,
-        chain(&[stage("Reverb", &[], None)]),
-        source(),
-        catalog(),
-    ))
+    render_with_bench(
+        &job(
+            &bin,
+            &cache,
+            chain(&[stage("Reverb", &[], None)]),
+            source(),
+            catalog(),
+        ),
+        Some(&bin),
+    )
     .unwrap();
 
     let files = wav_files(&cache);
@@ -432,9 +438,9 @@ fn the_clipping_warning_survives_a_cache_hit() {
         )
     };
 
-    let first = render(&make()).unwrap();
+    let first = render_with_bench(&make(), Some(&bin)).unwrap();
     assert_eq!(first.clipped, Some(12));
-    let second = render(&make()).unwrap();
+    let second = render_with_bench(&make(), Some(&bin)).unwrap();
     assert!(second.cached);
     assert_eq!(
         second.clipped,
@@ -466,9 +472,9 @@ fn a_source_long_enough_to_exceed_the_kit_limit_still_renders_and_caches() {
             catalog.clone(),
         )
     };
-    let first = render(&make()).unwrap();
+    let first = render_with_bench(&make(), Some(&bin)).unwrap();
     assert_eq!(first.sample.data.len(), frames);
-    let second = render(&make()).unwrap();
+    let second = render_with_bench(&make(), Some(&bin)).unwrap();
     assert!(second.cached);
     assert_eq!(second.sample.data.len(), frames);
     assert_eq!(runs(&dir), 1);
@@ -487,11 +493,18 @@ fn the_cache_key_is_stable_and_covers_every_input() {
             catalog.clone(),
         )
     };
-    let key = |job: &RenderJob| cache_key(job, &argv(&job.chain));
+    let key = |job: &RenderJob| cache_key_with_tools(job, &argv(&job.chain), 1, 2);
 
     let first = key(&base());
     assert_eq!(first, key(&base()), "the key is not deterministic");
-    assert_eq!(first, 0x885e_6313_8f4f_61f5, "the fixed key changed");
+    assert_ne!(
+        cache_key_with_tools(&base(), &argv(&base().chain), 2, 2),
+        first
+    );
+    assert_ne!(
+        cache_key_with_tools(&base(), &argv(&base().chain), 1, 3),
+        cache_key_with_tools(&base(), &argv(&base().chain), 1, 2)
+    );
 
     let mut pot = base();
     pot.chain.stages[0].pots[0].1 = 91;
@@ -525,4 +538,57 @@ fn the_cache_key_is_stable_and_covers_every_input() {
         source: format!("{} ", catalog.source),
     });
     assert_ne!(first, key(&text));
+}
+
+#[test]
+fn tool_fingerprint_changes_after_same_path_atomic_replacement() {
+    let dir = dir();
+    let path = dir.join("tool");
+    let replacement = dir.join("replacement");
+    fs::write(&path, b"first tool image").unwrap();
+    let first = tool_fingerprint(&path).unwrap();
+    fs::write(&replacement, b"other tool image").unwrap();
+    fs::rename(&replacement, &path).unwrap();
+    let second = tool_fingerprint(&path).unwrap();
+    assert_ne!(first, second);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn swapping_either_tool_at_the_same_path_invalidates_cached_audio() {
+    let dir = dir();
+    let bin = script(&dir, r#"exec "$2""#);
+    let bench = dir.join("bench");
+    let replace_bench = |body: &str| {
+        let next = dir.join("replacement");
+        fs::write(&next, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&next, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::rename(next, &bench).unwrap();
+    };
+    replace_bench("cat");
+    let job = job(
+        &bin,
+        &dir.join("cache"),
+        chain(&[stage("Reverb", &[], None)]),
+        source(),
+        catalog(),
+    );
+    let play = || render_with_bench(&job, Some(&bench)).unwrap();
+    let dry = play();
+    assert!(!dry.cached);
+    assert!(play().cached);
+    let mut changed = source();
+    changed.data = Arc::from([0.0, 0.125, 0.0, 0.0]);
+    write_input(&dir.join("wet.wav"), &changed).unwrap();
+    replace_bench(r#"cat "${0%/*}/wet.wav""#);
+    let wet = play();
+    assert!(!wet.cached);
+    assert_ne!(wet.sample.data, dry.sample.data);
+    assert!(play().cached);
+    script(&dir, "cat");
+    let restored = play();
+    assert!(!restored.cached);
+    assert_eq!(restored.sample.data, dry.sample.data);
+    assert_eq!(runs(&dir), 3);
+    fs::remove_dir_all(dir).unwrap();
 }
